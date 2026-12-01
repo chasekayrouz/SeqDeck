@@ -1,0 +1,225 @@
+LOCUS       CP174338                4173 bp    DNA     circular BCT 02-SEP-2026
+DEFINITION  Microbulbifer sp. ANSA004 plasmid unnamed1, complete sequence.
+ACCESSION   CP174338
+VERSION     CP174338.1
+DBLINK      BioProject: PRJNA1148949
+            BioSample: SAMN43225602
+KEYWORDS    .
+SOURCE      Microbulbifer sp. ANSA004
+  ORGANISM  Microbulbifer sp. ANSA004
+            Bacteria; Pseudomonadati; Pseudomonadota; Gammaproteobacteria;
+            Cellvibrionales; Microbulbiferaceae; Microbulbifer.
+REFERENCE   1  (bases 1 to 4173)
+  AUTHORS   Tang,Y., Zhong,W., Fu,L., Asante,E., Kostenko,A., Vidya,F.N.U.,
+            Mandelare-Ruiz,P., Adeogun,T.T., Anderson,G.P., Edmonds,B.E.,
+            Fang,O., Han,M., Hollingsworth,A.S., Ingham,A.R., Kirby,C.R.,
+            Landrum,A., Mack,C.R., Nobari,N.S., Oswald,E.J., Polevoy,C.L.,
+            Sharifian,Y., So,T.J., Stokes,J.R., Thompson,R.S., Vuthamaraju,R.,
+            Wang,E.C., Yang,W.H., Onstine,A.E., Paul,V.J., Wu,R., Aron,A.T. and
+            Agarwal,V.
+  TITLE     Phylogenomic Identification of a Highly Conserved Copper-Binding
+            RiPP Biosynthetic Gene Cluster in Marine Microbulbifer Bacteria
+  JOURNAL   ACS Chem Biol 20 (10), 2462-2474 (2025)
+   PUBMED   40970901
+REFERENCE   2  (bases 1 to 4173)
+  AUTHORS   Tang,Y.
+  TITLE     Direct Submission
+  JOURNAL   Submitted (15-NOV-2024) Chemistry and Biochemistry, Georgia
+            Institute of Technology, 315 Ferst Dr NW, Atlanta, GA 30332, USA
+COMMENT     The annotation was added by the NCBI Prokaryotic Genome Annotation
+            Pipeline (PGAP). Information about PGAP can be found here:
+            https://www.ncbi.nlm.nih.gov/genome/annotation_prok/
+            
+            ##Genome-Assembly-Data-START##
+            Assembly Method        :: Flye v. 2.9.2
+            Genome Representation  :: Full
+            Expected Final Version :: Yes
+            Genome Coverage        :: 113x
+            Sequencing Technology  :: Oxford Nanopore
+            ##Genome-Assembly-Data-END##
+            
+            ##Genome-Annotation-Data-START##
+            Annotation Provider               :: NCBI
+            Annotation Date                   :: 11/20/2024 19:46:39
+            Annotation Pipeline               :: NCBI Prokaryotic Genome
+                                                 Annotation Pipeline (PGAP)
+            Annotation Method                 :: Best-placed reference protein
+                                                 set; GeneMarkS-2+
+            Annotation Software revision      :: 6.9
+            Features Annotated                :: Gene; CDS; rRNA; tRNA; ncRNA
+            Genes (total)                     :: 4,197
+            CDSs (total)                      :: 4,119
+            Genes (coding)                    :: 4,091
+            CDSs (with protein)               :: 4,091
+            Genes (RNA)                       :: 78
+            rRNAs                             :: 5, 5, 5 (5S, 16S, 23S)
+            complete rRNAs                    :: 5, 5, 5 (5S, 16S, 23S)
+            tRNAs                             :: 59
+            ncRNAs                            :: 4
+            Pseudo Genes (total)              :: 28
+            CDSs (without protein)            :: 28
+            Pseudo Genes (ambiguous residues) :: 0 of 28
+            Pseudo Genes (frameshifted)       :: 9 of 28
+            Pseudo Genes (incomplete)         :: 21 of 28
+            Pseudo Genes (internal stop)      :: 11 of 28
+            Pseudo Genes (multiple problems)  :: 10 of 28
+            ##Genome-Annotation-Data-END##
+FEATURES             Location/Qualifiers
+     source          1..4173
+                     /organism="Microbulbifer sp. ANSA004"
+                     /mol_type="genomic DNA"
+                     /strain="ANSA004"
+                     /isolation_source="coastal sea water [ENVO:00002150]"
+                     /db_xref="taxon:3243361"
+                     /plasmid="unnamed1"
+                     /geo_loc_name="USA: Florida"
+                     /lat_lon="24.5551 N 81.7800 W"
+                     /collection_date="2019-12"
+     gene            complement(join(4140..4173,1..2561))
+                     /locus_tag="ACJJIH_20970"
+     CDS             complement(join(4140..4173,1..2561))
+                     /locus_tag="ACJJIH_20970"
+                     /inference="COORDINATES: ab initio
+                     prediction:GeneMarkS-2+"
+                     /note="Derived by automated computational analysis using
+                     gene prediction method: GeneMarkS-2+."
+                     /codon_start=1
+                     /transl_table=11
+                     /product="beta strand repeat-containing protein"
+                     /protein_id="YAA30080.1"
+                     /translation="MGLPEWKPEHMLVLTNRYFDRYRRGRYVRYLSGELHTYGISFTG
+                     IEEVNAGGTSNDGISDQLNTETDVNLTGNQEELRNANILFKDIEQVAFINNSNGKIVG
+                     SAIDDSFIIASTGDKLTANNIDFTGFNKTIDTGEGTDTVSTLVANSTWSLSNTDKEAT
+                     SSGITFTNIEKVTAWDNKGTLESKNDDNEFALTSDGRIDVDAIRFTGFTTIEGNGTAS
+                     LDASAISGNLLLLDDNNVKADFTDGNIIDITISGINEAVASNLLGADIAYTVKDTNKV
+                     FAKAITFSGVDRIVDTGSSGAVTSETSDQWELVSADNEVKHSGITFAGMRSLTGGNNT
+                     LVGAADNGDSYQLSLTGDITVDSMIFKGIRNVNANTDDTNYTDTVDATGAVTLQGNNA
+                     FGVTIDPNGSSYDINFSGIDAVTNTGILTGTTGADTFTVEGDNKLRSKGIQFSDVSSV
+                     LAGNDTNIADTVNAKAGETVALTGIAKELITSNILFKQIEVAGTGGENLVGSDLADTI
+                     EITGDKAFKANEIAFTGIASLNTGAGTDSIIDGTGQTGSQWILGSGNKEITGYNIAFS
+                     DVETIQANVGELVGRNDQDEIFTLSAYTDNGQQKTQIDTKGMAFTGIDILSAGDSSSF
+                     TDTINSSVNNRNWALTASDNQVEHADVIINDADIFSGGNGILQGASNSNDSYQIVKNA
+                     DSTTAIQVDGMHFNGLTRVEAGAHAGVNTTDILIGTDGADTFGFLSGELHTYGISFTG
+                     IEEVNAGGTSNDGISDQLNTETDVNLTGNQEELRNANILFKDIEQVAFINNSNGKIVG
+                     SAIDDSFIIASTGDKLTANNIDFTGFNKTIDTGEGTDTVSTLVANSTWSLSNTDKEPQ
+                     AAELPLPI"
+     gene            complement(2503..2916)
+                     /locus_tag="ACJJIH_20975"
+     CDS             complement(2503..2916)
+                     /locus_tag="ACJJIH_20975"
+                     /inference="COORDINATES: ab initio
+                     prediction:GeneMarkS-2+"
+                     /note="Derived by automated computational analysis using
+                     gene prediction method: GeneMarkS-2+."
+                     /codon_start=1
+                     /transl_table=11
+                     /product="hypothetical protein"
+                     /protein_id="YAA30077.1"
+                     /translation="MVGRNDQDEIFTLSAYTDNGQQKTQIDTKGMAFTGIDILSAGDS
+                     SSFTDTINSSVNNRNWALTASDNQVEHADVIINDADIFSGGNGILQGASNSNDSYQIV
+                     KNADSTTAIQVDGMHFNGLTRVEAGAHAGVNQQIF"
+     gene            complement(2943..3167)
+                     /locus_tag="ACJJIH_20980"
+     CDS             complement(2943..3167)
+                     /locus_tag="ACJJIH_20980"
+                     /inference="COORDINATES: ab initio
+                     prediction:GeneMarkS-2+"
+                     /note="Derived by automated computational analysis using
+                     gene prediction method: GeneMarkS-2+."
+                     /codon_start=1
+                     /transl_table=11
+                     /product="hypothetical protein"
+                     /protein_id="YAA30078.1"
+                     /translation="MVKTSVGSDLADTIEITGDKAFKANEIAFTGIASLNTGAGTDSI
+                     IDGTGQTGSQWILGSGNKEITGYNIAFSDV"
+     gene            complement(3091..3960)
+                     /locus_tag="ACJJIH_20985"
+     CDS             complement(3091..3960)
+                     /locus_tag="ACJJIH_20985"
+                     /inference="COORDINATES: ab initio
+                     prediction:GeneMarkS-2+"
+                     /note="Derived by automated computational analysis using
+                     gene prediction method: GeneMarkS-2+."
+                     /codon_start=1
+                     /transl_table=11
+                     /product="hypothetical protein"
+                     /protein_id="YAA30079.1"
+                     /translation="MLDDNNVKADFTDGNIDITISGINEAVASNLLGADIAYTVKDTN
+                     KVFAKAITFSGVDRIVDTGSSGAVTSETSDQWELVSADNEVKHSGITFAGMRSLTGGN
+                     NTLVGAADNGDSYQLSLTGDITVDSMIFKGIRNVNANTDDTNYTDTVDATGAVTLQGN
+                     NAFGVTIDPNGSSYDINFSGIDAVTNTGILTGTTGADTFTVEGDNKLRSKGIQFSDVS
+                     SVLAGNDTNIADTVNAKAGETVALTGIAKELITSNILFKQIEVAGTGGENLCRLRLSR
+                     YNRDYWGQGLQGQ"
+ORIGIN      
+        1 tctttatctg tattcgagag actccatgta ctgttggcta caagcgtact aacggtgtca
+       61 gtgccctcgc cggtatcaat cgttttattg aagccagtaa agtcgatatt attagccgtg
+      121 agcttgtcac cggtactggc tatgataaag ctgtcatcta tagccgatcc gacaatcttg
+      181 ccgttcgagt tgttaataaa ggcgacctgt tcaatatctt tgaacaggat attggcattg
+      241 cgcagctctt cttgatttcc ggtgagattt acatcagttt ctgtattcag ttgatcagaa
+      301 atgccatcat tacttgtgcc tccagcatta acttcttcaa taccggtgaa gctgataccg
+      361 taagtatgta attcgccgct aaggaaacca aacgtatcgg ccccgtcggt accgatcaaa
+      421 atatctgttg tgttaacacc agcatgtgct ccggcttcca ctcgggtaag cccattaaag
+      481 tgcatcccat caacttggat cgccgttgtg ctatcagcat tttttacaat ttggtagcta
+      541 tcattgctat tggacgcacc ctgcagtatt ccattgccgc cactgaatat atcagcatcg
+      601 ttgatgatga catcggcatg ctctacctga ttatcactcg ctgtgagcgc ccagtttcta
+      661 ttgttaacac tactgttaat cgtgtctgta aaagagcttg agtccccagc gcttaaaata
+      721 tcaataccgg taaaggccat gcctttagta tcaatctggg tcttttgctg tccattatct
+      781 gtgtaagcag aaagcgtaaa tatttcatct tggtcatttc tgccaaccaa ctcgccaaca
+      841 tttgcctgga tagtttctac atcactgaag gcaatattgt agcctgtgat ctctttattt
+      901 ccggatccca aaatccactg gctgccggtt tgcccagtac cgtcaataat actgtctgta
+      961 cccgcaccgg tattgaggct tgcaataccg gtaaaggcta tctcattggc cttgaaggcc
+     1021 ttgtccccag taatctcgat cgtatcggct aagtctgagc cgacaaggtt ttcaccacca
+     1081 gtacccgcta cctcaatctg tttaaataag atattgctgg taatcagttc ttttgcgatt
+     1141 ccggtgagtg caaccgtttc tccagccttt gcattcacgg tgtcggcaat attagtatcg
+     1201 ttgccggcta atacagagct cacatccgag aactggatgc ctttgctgcg cagcttatta
+     1261 tcaccctcta cggtgaaggt gtctgcaccc gtggtgccgg ttaaaattcc tgtattagta
+     1321 accgcatcaa tgccactaaa gttgatgtca tagctgctac cattaggatc gatggttaca
+     1381 ccaaaggcat tattaccttg aagagtaact gcaccggttg catctaccgt gtccgtataa
+     1441 ttagtatcat ccgtattcgc attcacattg cgaatacctt taaagatcat ggagtcaacg
+     1501 gtgatatcgc ctgtcaggga aagctgatag ctatctccgt tatcagcggc accaacgagg
+     1561 gtgttattac cacccgtcag actacgcatt cctgcaaaag taatgcctga gtgcttaact
+     1621 tcattatccg cagaaacgag ttcccactgg tcgctggtct cagaggtaac agctccacta
+     1681 gagccagtat caacaatacg atcaacaccg gagaaggtga tcgctttagc gaaaactttg
+     1741 ttggtatctt ttactgtata agcgatatcc gcacccagca gattactcgc taccgcttca
+     1801 ttaataccgg atatcgtaat atcgatgata ttgccatcgg taaaatctgc ttttacattg
+     1861 ttgtcatcta gcaaaagaag attgccacta atagcactgg catctagtga cgcagtaccg
+     1921 ttaccctcaa ttgtggtaaa tccagtaaag cgaatagcat caacatcaat acgtccatca
+     1981 ctagtcaggg caaattcatt atcatcgttc ttactttcca gtgtgccctt attatcccaa
+     2041 gcggtgactt tttctatatt ggtaaaagta attccgctgc ttgtggcttc tttatctgta
+     2101 tttgagagac tccatgtact gttggctaca agcgtactaa cggtgtcagt gccctcgccg
+     2161 gtatcaatcg ttttattgaa gccagtaaag tcgatattat tagccgtgag cttgtcaccg
+     2221 gtactggcta tgataaagct gtcatctata gccgatccga caatcttgcc gttcgagttg
+     2281 ttaataaagg cgacctgttc aatatctttg aacaggatat tggcattgcg cagctcttct
+     2341 tgatttccgg tgagatttac atcagtttct gtattcagtt gatcagaaat gccatcatta
+     2401 cttgtgcctc cagcattaac ttcttcaata ccggtgaagc tgataccgta agtatgtaat
+     2461 tcgccgctaa ggtaacgaac gtatcggccc cgtcggtacc gatcaaaata tctgttggtt
+     2521 aacaccagca tgtgctccgg cttccactcg ggtaagccca ttaaagtgca tcccatcaac
+     2581 ttggatcgcc gttgtgctat cagcattttt tacaatttgg tagctatcat tgctattgga
+     2641 cgcaccctgc agtattccat tgccgccact gaatatatca gcatcgttga tgatgacatc
+     2701 ggcatgctct acctgattat cactcgctgt gagcgcccag tttctattgt taacactact
+     2761 gttaatcgtg tctgtaaaag agcttgagtc cccagcgctt aaaatatcaa taccggtaaa
+     2821 ggccatgcct ttagtatcaa tctgggtctt ttgctgtcca ttatctgtgt aagcagaaag
+     2881 cgtaaatatt tcatcttggt catttctgcc aaccaactcg ccaacatttg cctggatagt
+     2941 ttctacacat cactgaaggc aatattgtag cctgtgatct ctttatttcc ggatcccaaa
+     3001 atccactggc tgccggtttg cccagtaccg tcaataatac tgtctgtacc cgcaccggta
+     3061 ttgaggcttg caataccggt aaaggctatc tcattggcct tgaaggcctt gtccccagta
+     3121 atctcgattg tatcggctaa gtctgagccg acagaggttt tcaccaccag tacccgctac
+     3181 ctcaatctgt ttaaataaga tattgctggt aatcagttct tttgcgattc cggtgagtgc
+     3241 aaccgtttct ccagcctttg cattcacggt gtcggcaata ttagtatcgt tgccggctaa
+     3301 tacagagctc acatccgaga actggatgcc tttgctgcgc agcttattat caccctctac
+     3361 ggtgaaggtg tctgcacccg tggtgccggt taaaattcct gtattagtaa ccgcatcaat
+     3421 gccactaaag ttgatgtcat agctgctacc attaggatcg atggttacac caaaggcatt
+     3481 attaccttga agagtaactg caccggttgc atctaccgtg tccgtataat tagtatcatc
+     3541 cgtattcgca ttcacattgc gaataccttt aaagatcatg gagtcaacgg tgatatcgcc
+     3601 tgtcagggaa agctgatagc tatctccgtt atcagcggca ccaacgaggg tgttattacc
+     3661 acccgtcaga ctacgcattc ctgcaaaagt aatgcctgag tgcttaactt cattatccgc
+     3721 agaaacgagt tcccactggt cgctggtctc agaggtaaca gctccactag agccagtatc
+     3781 aacaatacga tcaacaccgg agaaggtgat cgctttagcg aaaactttgt tggtatcttt
+     3841 tactgtataa gcgatatccg cacccagcag attactcgct accgcttcat taataccgga
+     3901 tatcgtaata tcgatattgc catcggtaaa atctgctttt acattgttgt catctagcaa
+     3961 aagaagattg ccactaatag cactggcatc tagtgacgca gtaccgttac cctcaattgt
+     4021 ggtaaatcca gtaaagcgaa tagcatcaac atcaatacgt ccatcactag tcagggcaaa
+     4081 ttcattatca tcgttcttac tttccagtgt gccctaatta tctgaagcgg tgactttttc
+     4141 tatattggta aaggtaattc cgctgcttgt ggc
+//
+

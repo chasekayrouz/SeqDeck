@@ -1,0 +1,9 @@
+# Build products and local validation output.
+/.build/
+/dist/
+/.swiftpm/
+/scripts/__pycache__/
+.DS_Store
+
+# Keep temporary databases/logs under dist/ or the system temporary directory.
+# Do not globally hide SQLite files: an unexpected database needs attention.

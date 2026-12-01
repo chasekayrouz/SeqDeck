@@ -1,0 +1,2 @@
+# Preserve downloaded GenBank bytes, including upstream whitespace and line endings.
+Fixtures/PublicGenBank/*.gb -text whitespace=-blank-at-eol,-blank-at-eof

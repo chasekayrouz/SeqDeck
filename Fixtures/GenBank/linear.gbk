@@ -1,0 +1,13 @@
+LOCUS       RNAi_plasmid               9 bp    DNA     linear   SYN 01-JAN-2026
+DEFINITION  Synthetic forward CDS with partial three-prime boundary.
+ACCESSION   SEQDECKSYN002
+VERSION     SEQDECKSYN002.1
+FEATURES             Location/Qualifiers
+     CDS             1..>9
+                     /gene="partial-end"
+                     /transl_table=11
+                     /translation="MK"
+BASE COUNT       5 a 0 c 1 g 3 t
+ORIGIN
+        1 gtgaaataa
+//

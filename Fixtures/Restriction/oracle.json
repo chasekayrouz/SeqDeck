@@ -1,0 +1,163 @@
+{
+  "biopython": "1.85",
+  "source": "Bio.Restriction; REBASE emboss v404 (2024)",
+  "cases": [
+    {
+      "name": "EcoRI-linear-double",
+      "sequence": "GAATTCGAATTC",
+      "circular": false,
+      "enzymes": [
+        "EcoRI"
+      ],
+      "topCuts": [
+        1,
+        7
+      ],
+      "fragmentSizes": [
+        1,
+        5,
+        6
+      ]
+    },
+    {
+      "name": "SmaI-blunt",
+      "sequence": "CCCGGG",
+      "circular": false,
+      "enzymes": [
+        "SmaI"
+      ],
+      "topCuts": [
+        3
+      ],
+      "fragmentSizes": [
+        3,
+        3
+      ]
+    },
+    {
+      "name": "PstI-three-prime",
+      "sequence": "CTGCAG",
+      "circular": false,
+      "enzymes": [
+        "PstI"
+      ],
+      "topCuts": [
+        5
+      ],
+      "fragmentSizes": [
+        1,
+        5
+      ]
+    },
+    {
+      "name": "BsaI-forward",
+      "sequence": "GGTCTCAAAAAA",
+      "circular": false,
+      "enzymes": [
+        "BsaI"
+      ],
+      "topCuts": [
+        7
+      ],
+      "fragmentSizes": [
+        5,
+        7
+      ]
+    },
+    {
+      "name": "BsaI-reverse",
+      "sequence": "AAAAAAGAGACC",
+      "circular": false,
+      "enzymes": [
+        "BsaI"
+      ],
+      "topCuts": [
+        1
+      ],
+      "fragmentSizes": [
+        1,
+        11
+      ]
+    },
+    {
+      "name": "ApoI-ambiguous-pattern",
+      "sequence": "AAATTCGAATTT",
+      "circular": false,
+      "enzymes": [
+        "ApoI"
+      ],
+      "topCuts": [
+        1,
+        7
+      ],
+      "fragmentSizes": [
+        1,
+        5,
+        6
+      ]
+    },
+    {
+      "name": "EcoRI-circular-origin",
+      "sequence": "AATTCG",
+      "circular": true,
+      "enzymes": [
+        "EcoRI"
+      ],
+      "topCuts": [
+        0
+      ],
+      "fragmentSizes": [
+        6
+      ]
+    },
+    {
+      "name": "BsaI-circular-offsite",
+      "sequence": "GGTCTCA",
+      "circular": true,
+      "enzymes": [
+        "BsaI"
+      ],
+      "topCuts": [
+        0
+      ],
+      "fragmentSizes": [
+        7
+      ]
+    },
+    {
+      "name": "EcoRI-BamHI-linear",
+      "sequence": "GAATTCGGATCC",
+      "circular": false,
+      "enzymes": [
+        "EcoRI",
+        "BamHI"
+      ],
+      "topCuts": [
+        1,
+        7
+      ],
+      "fragmentSizes": [
+        1,
+        5,
+        6
+      ]
+    },
+    {
+      "name": "EcoRI-BamHI-circular",
+      "sequence": "GAATTCGGATCC",
+      "circular": true,
+      "enzymes": [
+        "EcoRI",
+        "BamHI"
+      ],
+      "topCuts": [
+        1,
+        7
+      ],
+      "fragmentSizes": [
+        6,
+        6
+      ]
+    }
+  ]
+}

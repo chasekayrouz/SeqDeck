@@ -1,0 +1,49 @@
+LOCUS       pSeqDeck_synthetic       180 bp    DNA     circular SYN 01-JAN-2026
+DEFINITION  Synthetic annotation fixture; not a laboratory construct.
+ACCESSION   SEQDECKSYN001
+VERSION     SEQDECKSYN001.1
+FEATURES             Location/Qualifiers
+     source          1..180
+                     /organism="synthetic construct"
+     CDS             1..12
+                     /label="kanR · synthetic"
+                     /codon_start=1
+                     /transl_table=11
+                     /translation="MKF"
+                     /note="Repeated notes preserve order and ""quotes"".
+                     This is a continued note."
+                     /note="Second note"
+     gene            1..15
+                     /gene="kanR"
+     CDS             complement(31..39)
+                     /label="reverse CDS"
+                     /translation="MK"
+     misc_feature    join(170..180,1..6)
+                     /label="origin-spanning"
+     CDS             join(1..6,10..12)
+                     /label="joined CDS"
+                     /translation="MK"
+     misc_feature    order(<45..50,60..>70)
+                     /label="uncertain ordered segments"
+     misc_feature    J00194.1:1..9
+                     /label="remote source retained"
+     misc_feature    90^91
+                     /label="between bases"
+ORIGIN
+        1 atgaaatttt aaaaaaaaaa aaaaaaaaaa ttatttcatc cccccccccc cccccccccc
+       61 cccccccccc cccccccccc cccccccccc cccccccccc cccccccccc cccccccccc
+      121 cccccccccc cccccccccc cccccccccc cccccccccc cccccccccc cccccccccc
+//
+LOCUS       RNAi_plasmid               9 bp    DNA     linear   SYN 01-JAN-2026
+DEFINITION  Synthetic forward CDS with partial three-prime boundary.
+ACCESSION   SEQDECKSYN002
+VERSION     SEQDECKSYN002.1
+FEATURES             Location/Qualifiers
+     CDS             1..>9
+                     /gene="partial-end"
+                     /transl_table=11
+                     /translation="MK"
+BASE COUNT       5 a 0 c 1 g 3 t
+ORIGIN
+        1 gtgaaataa
+//

@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
+import SeqDeckCore
 
-/// Chooses the library before SwiftUI builds the app. A refused launch exits having created,
-/// read or opened no library file, sidecar, Backups folder or library defaults suite.
+/// Resolve the library identity, then lock it before SwiftUI creates any session.
 @main enum SeqDeckLauncher {
     static let location = LibraryLocation.resolve(
         bundleIdentifier: Bundle.main.bundleIdentifier,
@@ -21,22 +21,46 @@ import AppKit
     /// Harness behaviour follows the resolved launch, not the raw arguments.
     static let isHarnessRun = (try? location.get())?.isSmokeTest == true
 
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development build"
+
+    struct LaunchRefusal: Error {
+        let title: String
+        let reason: String
+    }
+
+    static let prepared = prepareLibrary(location, version: version)
+
     @MainActor static func main() {
-        if case .failure(let refusal) = location { refuse(refusal) }
+        if case .failure(let refusal) = prepared { refuse(refusal.title, refusal.reason) }
         SeqDeckApp.main()
     }
 
-    /// A synchronous modal before any scene or run loop exists, so nothing waits on it.
-    @MainActor private static func refuse(_ refusal: LibraryRefusal) -> Never {
-        FileHandle.standardError.write(Data("SeqDeck: \(refusal.reason)\n\(LibraryRefusal.guidance)\n".utf8))
+    /// The entire pre-scene decision. The modal is only presentation of its refusal.
+    static func prepareLibrary(_ location: Result<LibraryLocation, LibraryRefusal>, version: String) -> Result<LibraryLock.Held, LaunchRefusal> {
+        switch location {
+        case .failure(let refusal):
+            return .failure(LaunchRefusal(title: "SeqDeck can’t tell which library to open", reason: refusal.reason + "\n\n" + LibraryRefusal.guidance))
+        case .success(let library):
+            do { return .success(try LibraryLock.acquire(for: library.databaseURL, version: version)) }
+            catch LibraryLock.Failure.occupied(let holder, let pid) {
+                return .failure(LaunchRefusal(title: "This library is already open.", reason: LibraryLock.Failure.occupied(version: holder, pid: pid).localizedDescription))
+            } catch { return .failure(LaunchRefusal(title: "SeqDeck could not lock this library.", reason: error.localizedDescription)) }
+        }
+    }
+
+    /// Complete AppKit launch so the pre-scene alert can answer accessibility requests.
+    @MainActor private static func refuse(_ title: String, _ reason: String) -> Never {
+        FileHandle.standardError.write(Data("SeqDeck: \(reason)\n".utf8))
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
+        application.finishLaunching()
         application.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .critical
-        alert.messageText = "SeqDeck can’t tell which library to open"
-        alert.informativeText = refusal.reason + "\n\n" + LibraryRefusal.guidance
+        alert.messageText = title
+        alert.informativeText = reason
         alert.addButton(withTitle: "Quit")
+        alert.window.setAccessibilityTitle(title)
         alert.runModal()
         exit(EX_CONFIG)
     }
@@ -44,7 +68,8 @@ import AppKit
 
 struct SeqDeckApp: App {
     @Environment(\.openWindow) private var openWindow
-    @StateObject private var windows = RepositoryWindows(library: LibrarySession(location: try! SeqDeckLauncher.location.get()))
+    @StateObject private var windows = RepositoryWindows(library: LibrarySession(location: try! SeqDeckLauncher.location.get(), lock: try! SeqDeckLauncher.prepared.get()))
+    @StateObject private var updates = UpdateNotice.live(preferences: try! SeqDeckLauncher.location.get().preferences)
     @StateObject private var undoRouting = NativeUndoRouting()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     var body: some Scene {
@@ -53,19 +78,19 @@ struct SeqDeckApp: App {
         let _ = LibrarySession.applicationLibrary = windows.library
         let _ = ImageExportRegistry.windows = windows
         Window("SeqDeck", id: RepositoryWindows.primaryScene) {
-            PrimaryRepositoryScene(windows: windows)
+            PrimaryRepositoryScene(windows: windows).environmentObject(updates)
         }
         .defaultSize(width: 1280, height: 840)
         WindowGroup("SeqDeck", id: RepositoryWindows.scene, for: UUID.self) { $id in
             if let id, let model = windows.model(for: id) {
-                RepositoryWindowView(model: model, windows: windows, id: id)
+                RepositoryWindowView(model: model, windows: windows, id: id).environmentObject(updates)
             }
         }
         .defaultSize(width: 1280, height: 840)
         .handlesExternalEvents(matching: [])
         // Commands are app-wide: register SeqDeckCommands on one scene only, or its menus and items repeat.
-        .commands { SeqDeckCommands(windows: windows, undoRouting: undoRouting, library: windows.library) }
-        Settings { RepositorySettings(library: windows.library, windows: windows) }
+        .commands { SeqDeckCommands(windows: windows, undoRouting: undoRouting, library: windows.library, updates: updates) }
+        Settings { RepositorySettings(library: windows.library, windows: windows).environmentObject(updates) }
         Window("Keyboard Shortcuts", id: "shortcuts") { ShortcutsView() }.defaultSize(width: 520, height: 640)
         Window("SeqDeck Conventions", id: "conventions") { ConventionsView() }.defaultSize(width: 640, height: 620)
 
@@ -78,9 +103,15 @@ struct SeqDeckCommands: Commands {
     @ObservedObject var windows: RepositoryWindows
     @ObservedObject var undoRouting: NativeUndoRouting
     @ObservedObject var library: LibrarySession
+    @ObservedObject var updates: UpdateNotice
+    @FocusedValue(\.updateCheckAvailable) private var updateCheckAvailable
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { Task { await updates.check(manual: true) } }
+                .disabled(updateCheckAvailable != true)
+        }
         CommandGroup(replacing: .help) {
             Button("Keyboard Shortcuts") { openWindow(id: "shortcuts") }.keyboardShortcut("/", modifiers: [.command, .option])
             Button("SeqDeck Conventions") { openWindow(id: "conventions") }
@@ -223,7 +254,7 @@ struct RepositoryCommands: Commands {
                     SelectionExportMenuItems(model: model)
                     Button("Back Up Repository…") { model.promptBackup() }.disabled(!model.canMutate)
                     Button("Back Up to SeqDeck Backups") { Task { _ = await model.backUp() } }.disabled(!model.canMutate)
-                    Button("Restore Repository from Backup…") { model.promptRestore() }.disabled(model.busy || (model.repository != nil && !model.canMutate))
+                    Button("Restore Repository from Backup…") { model.promptRestore() }.disabled(model.busy || model.library.restoring || model.library.terminating || (model.recoveryError == nil && !model.canMutate))
                     RestoreRecordsMenuItem(model: model)
                     LibraryExportMenuItems(model: model)
                     BundleExportMenuItem(model: model)

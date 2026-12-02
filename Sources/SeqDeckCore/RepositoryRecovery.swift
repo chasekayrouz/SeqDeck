@@ -9,10 +9,13 @@ enum Migrations {
     /// turned off before BEGIN IMMEDIATE. Validation inside the transaction includes
     /// `foreign_key_check`, so no violation can commit, and enforcement is restored and
     /// verified after COMMIT or ROLLBACK; if it cannot be, the repository does not open.
-    static func apply(_ db: SQLite, current: Int, target: Int, backupDirectory: URL,
+    static func apply(_ db: SQLite, current: Int, target: Int, upgrade: LibraryUpgrade = .refuse, backupDirectory: URL,
                       steps: [Int: (SQLite) throws -> Void], foreignKeysOff: Set<Int> = RepositorySchema.foreignKeysOff) throws {
         guard current >= 0, current <= target else { throw SeqDeckError.message("Unsupported repository schema \(current).") }
         guard current < target else { return }
+        if current > 0, upgrade != .approved(from: current) {
+            throw LibraryOpenError.upgradeRequired(from: current, to: target)
+        }
         for version in (current + 1)...target {
             guard steps[version] != nil else { throw SeqDeckError.message("Missing migration for schema \(version).") }
         }
@@ -266,7 +269,7 @@ enum RepositorySnapshots {
     static func upgradePrivateCopy(at url: URL) throws {
         let db = try SQLite(path: url.path, mode: .snapshot)
         let version = try db.query("PRAGMA user_version")[0].int("user_version")
-        try Migrations.apply(db, current: version, target: Repository.schemaVersion,
+        try Migrations.apply(db, current: version, target: Repository.schemaVersion, upgrade: .approved(from: version),
                              backupDirectory: url.deletingLastPathComponent().appendingPathComponent("MigrationBackups"),
                              steps: RepositorySchema.migrations)
         try validate(db)
@@ -314,12 +317,101 @@ extension Repository {
         return safety
     }
 
+    /// Only for a closed library: POSIX locks are process-owned, and closing another
+    /// descriptor on the same inode would release our own SQLite locks. The session
+    /// has finished its failed open, and uses a separate, already closed candidate.
+    public nonisolated static func requireUnopenedFilesIdle(at active: URL) throws {
+        try checkSQLiteLocks(at: active, protecting: [])
+    }
+
+    private static func checkSQLiteLocks(at active: URL, protecting live: Set<SQLite.FileIdentity>) throws {
+        var databases = Set([active.path])
+        if let target = realpath(active.path, nil) {
+            databases.insert(String(cString: target))
+            free(target)
+        }
+        for path in databases {
+            // SQLite's pending, reserved and shared bytes are 0x40000000...+511.
+            // WAL shared-memory locks occupy bytes 120...127, plus the dead-man switch at 128.
+            for (file, start, length) in [(path, 0x40000000, 512), (path + "-shm", 120, 9)] {
+                try requireIdleFile(file, start: start, length: length, protecting: live)
+            }
+        }
+    }
+
+    private static func requireIdleFile(_ file: String, start: Int, length: Int, protecting live: Set<SQLite.FileIdentity>) throws {
+        let path: String
+        if live.isEmpty { path = file }
+        else {
+            // A relative link can lead somewhere else after its move into staging.
+            // Prove the resolved file is distinct before opening any raw descriptor.
+            guard let target = realpath(file, nil) else {
+                if errno == ENOENT { return }
+                throw SeqDeckError.message("Recovery could not check SQLite locks on \(file): \(String(cString: strerror(errno))).")
+            }
+            defer { free(target) }
+            path = String(cString: target)
+            var info = stat()
+            guard stat(path, &info) == 0, !live.contains(SQLite.FileIdentity(device: info.st_dev, inode: info.st_ino)) else {
+                throw LibraryOpenError.inUse
+            }
+        }
+        let fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | (live.isEmpty ? 0 : O_NOFOLLOW))
+        if fd < 0 {
+            let code = errno
+            if code == ENOENT { return }
+            throw SeqDeckError.message("Recovery could not check SQLite locks on \(file): \(String(cString: strerror(code))).")
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw SeqDeckError.message("The damaged repository could not be copied safely; restore was stopped. \(file) is not a readable regular file.")
+        }
+        var lock = flock(l_start: off_t(start), l_len: off_t(length), l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
+        guard fcntl(fd, F_GETLK, &lock) == 0 else {
+            throw SeqDeckError.message("Recovery could not check SQLite locks on \(file): \(String(cString: strerror(errno))).")
+        }
+        if lock.l_type != F_UNLCK { throw LibraryOpenError.inUse }
+    }
+
+    private static let recoverySuffixes = ["", "-wal", "-shm", "-journal"]
+
+    private static func recoveryFiles(at database: URL) throws -> [URL] {
+        try recoverySuffixes.map { URL(fileURLWithPath: database.path + $0) }.filter { try entryExists($0.path) }
+    }
+
+    /// The restored database is open. Retain staging if we cannot prove that the
+    /// moved originals are idle without opening its database or any of its sidecars.
+    static func finishRecovery(staging: URL, active: URL, originalTarget: String?, evidence: URL?) -> URL? {
+        do {
+            var live = Set<SQLite.FileIdentity>()
+            for suffix in recoverySuffixes {
+                var info = stat()
+                if stat(active.path + suffix, &info) == 0 {
+                    live.insert(SQLite.FileIdentity(device: info.st_dev, inode: info.st_ino))
+                } else if suffix.isEmpty || errno != ENOENT { return staging }
+            }
+            try checkSQLiteLocks(at: staging.appendingPathComponent(active.lastPathComponent), protecting: live)
+            if let originalTarget {
+                try checkSQLiteLocks(at: URL(fileURLWithPath: originalTarget), protecting: live)
+            }
+            try FileManager.default.removeItem(at: staging)
+            return evidence
+        } catch { return staging }
+    }
+
     /// Emergency path for a closed repository which could not be opened. The raw
     /// database and its sidecars are kept together as evidence; they are never
     /// treated as a SQLite backup or silently discarded.
-    public nonisolated static func recoverUnopened(at databaseURL: URL, from candidate: URL) throws -> (Repository, URL?) {
+    public nonisolated static func recoverUnopened(at databaseURL: URL, from candidate: URL, lock: LibraryLock.Held? = nil) throws -> (Repository, URL?) {
+        try recoverUnopened(at: databaseURL, from: candidate, lock: lock) { try Repository(url: $0, lock: lock) }
+    }
+
+    nonisolated static func recoverUnopened(at databaseURL: URL, from candidate: URL, lock: LibraryLock.Held?,
+                                           reopen: (URL) throws -> Repository) throws -> (Repository, URL?) {
         let fm = FileManager.default
         let active = databaseURL.standardizedFileURL
+        try lock?.require(for: active)
         guard candidate.standardizedFileURL.resolvingSymlinksInPath() != active.resolvingSymlinksInPath() else {
             throw SeqDeckError.message("Choose a backup file, not the active repository.")
         }
@@ -340,16 +432,17 @@ extension Repository {
             }
             linked = target.path
         }
+        try requireUnopenedFilesIdle(at: active)
         let parent = active.deletingLastPathComponent()
         let staging = parent.appendingPathComponent(".seqdeck-recovery-\(UUID().uuidString)")
         try fm.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? fm.removeItem(at: staging) }
+        var keepStaging = false
+        defer { if !keepStaging { try? fm.removeItem(at: staging) } }
         // Freeze and fully validate before any active file is touched.
-        let source = try SQLite(path: candidate.path, mode: .readOnly)
-        let frozenURL = try RepositorySnapshots.write(source, directory: staging, reason: "recovery")
+        let frozenURL = try RepositorySnapshots.write(SQLite(path: candidate.path, mode: .readOnly), directory: staging, reason: "recovery")
         try RepositorySnapshots.upgradePrivateCopy(at: frozenURL)
-        let files = [active, URL(fileURLWithPath: active.path + "-wal"), URL(fileURLWithPath: active.path + "-shm")]
-        let present = files.filter { fm.fileExists(atPath: $0.path) }
+        let snapshot = try SQLite.FileIdentity.entry(at: frozenURL.path)
+        let present = try recoveryFiles(at: active)
         var evidence: URL?
         if !present.isEmpty {
             let directory = parent.appendingPathComponent("Backups", isDirectory: true)
@@ -365,7 +458,7 @@ extension Repository {
                     try fm.copyItem(at: active, to: saved.appendingPathComponent(active.lastPathComponent))
                     var copies = present.filter { $0 != active }.map { ($0.path, saved.appendingPathComponent($0.lastPathComponent)) }
                     let name = (destination as NSString).lastPathComponent
-                    for suffix in ["", "-wal", "-shm"] where try entryExists(destination + suffix) {
+                    for suffix in recoverySuffixes where try entryExists(destination + suffix) {
                         copies.append((destination + suffix, resolved.appendingPathComponent(name + suffix)))
                     }
                     let sources = try copies.map { path, copied in
@@ -381,7 +474,11 @@ extension Repository {
                         throw SeqDeckError.message("The damaged repository could not be copied safely.")
                     }
                 } else {
-                    for file in present { try fm.copyItem(at: file, to: directory.appendingPathComponent(file.lastPathComponent)) }
+                    for file in present {
+                        let source = linkTarget(file.path)
+                        guard source.regular else { throw SeqDeckError.message("\(file.path) is not a readable regular file.") }
+                        try fm.copyItem(atPath: source.path, toPath: directory.appendingPathComponent(file.lastPathComponent).path)
+                    }
                     // A second read detects an incomplete or unreadable evidence copy.
                     for file in present {
                         let copied = directory.appendingPathComponent(file.lastPathComponent)
@@ -395,23 +492,71 @@ extension Repository {
                 throw SeqDeckError.message("The damaged repository could not be copied safely; restore was stopped. \(error.localizedDescription)")
             }
         }
+        // The candidate and evidence can be large. Recheck immediately before the first move.
+        try lock?.require(for: active)
+        try requireUnopenedFilesIdle(at: active)
+        guard try recoveryFiles(at: active) == present else { throw LibraryOpenError.libraryChanged }
         var moved: [(URL, URL)] = []
-        var installed = false
+        var installed: SQLite.FileIdentity?
+        var restoreLockBinding: (() -> Void)?
         do {
             for file in present {
                 let held = staging.appendingPathComponent(file.lastPathComponent)
                 try fm.moveItem(at: file, to: held)
                 moved.append((held, file))
             }
+            guard try recoveryFiles(at: active).isEmpty else { throw LibraryOpenError.libraryChanged }
             try fm.moveItem(at: frozenURL, to: active)
-            installed = true
+            installed = snapshot
+            restoreLockBinding = lock?.bindRecoverySnapshot(snapshot)
+            guard try SQLite.FileIdentity.entry(at: active.path) == snapshot else { throw LibraryOpenError.libraryChanged }
             // Repository opening verifies the installed snapshot, including its
             // schema and payloads, before the recovery UI is dismissed.
-            return (try Repository(url: active), evidence)
+            let restored = try reopen(active)
+            keepStaging = true // finishRecovery owns cleanup and reports retained originals.
+            return (restored, finishRecovery(staging: staging, active: active, originalTarget: linked, evidence: evidence))
         } catch {
-            if installed { try? fm.removeItem(at: active) }
-            for (held, original) in moved.reversed() { try? fm.moveItem(at: held, to: original) }
+            do {
+                try rollBackRecovery(at: active, staging: staging, installed: installed, moved: moved, originals: present)
+                restoreLockBinding?()
+            }
+            catch {
+                keepStaging = true
+                throw error
+            }
+            if let failure = error as? LibraryOpenError { throw failure }
             throw SeqDeckError.message("Recovery could not finish. The damaged files remain in \(evidence?.path ?? "their original location"). \(error.localizedDescription)")
+        }
+    }
+
+    /// Another process might have arrived since the forward moves. Check both
+    /// the replacement and any moved originals before attempting a rollback.
+    static func rollBackRecovery(at active: URL, staging: URL, installed: SQLite.FileIdentity?, moved: [(URL, URL)], originals: [URL]) throws {
+        guard installed != nil || !moved.isEmpty else { return }
+        do {
+            if let installed, try SQLite.FileIdentity.entry(at: active.path) != installed { throw LibraryOpenError.libraryChanged }
+            try requireUnopenedFilesIdle(at: active)
+            try requireUnopenedFilesIdle(at: staging.appendingPathComponent(active.lastPathComponent))
+            if let installed {
+                // A failed open may have left a journal belonging to the replacement.
+                // Move that whole set out before putting any original back.
+                let replacement = staging.appendingPathComponent("replacement-\(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: false)
+                let files = try recoveryFiles(at: active)
+                guard try SQLite.FileIdentity.entry(at: active.path) == installed else { throw LibraryOpenError.libraryChanged }
+                for file in files {
+                    try FileManager.default.moveItem(at: file, to: replacement.appendingPathComponent(file.lastPathComponent))
+                }
+            }
+            let unmoved = Set(originals).subtracting(moved.map { $0.1 })
+            guard try Set(recoveryFiles(at: active)) == unmoved else { throw LibraryOpenError.libraryChanged }
+            for (held, original) in moved.reversed() { try FileManager.default.moveItem(at: held, to: original) }
+        } catch LibraryOpenError.inUse {
+            throw LibraryOpenError.recoveryInUse(staging: staging, backupInstalled: installed != nil)
+        } catch LibraryOpenError.libraryChanged {
+            throw SeqDeckError.message("The library files changed during recovery. SeqDeck kept its recovery files in \(staging.path).")
+        } catch {
+            throw SeqDeckError.message("Recovery could not roll back safely. Its recovery files are in \(staging.path). \(error.localizedDescription)")
         }
     }
 

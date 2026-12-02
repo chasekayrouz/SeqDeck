@@ -58,29 +58,25 @@ extension RepositoryTests {
         // These are the files a relaunch would find if the process ended now.
         let probe = try SQLite(path: damaged.path, mode: .readOnly)
         #expect(try probe.query("SELECT id FROM records").map { $0.string("id") } == ids)
-        #expect(try await Repository(url: damaged).record(id: ids[0]).bases == "ACGT")
         #expect(try await recovered.record(id: ids[0]).bases == "ACGT")
+        probe.close()
+        await recovered.closeForRelaunch()
+        #expect(try await Repository(url: damaged).record(id: ids[0]).bases == "ACGT")
     }
 
-    /// The read-write fallback never creates a database file, and refuses changes.
-    @Test func probeFallbackNeverCreatesOrChangesADatabase() throws {
+    /// Opening an existing-only handle never creates a missing database.
+    @Test func exclusiveGateNeverCreatesAMissingDatabase() throws {
         let missing = directory.appendingPathComponent("missing/repository.sqlite")
         try FileManager.default.createDirectory(at: missing.deletingLastPathComponent(), withIntermediateDirectories: true)
-        #expect(throws: (any Error).self) { try SQLite.probe(path: missing.path) }
-        #expect(throws: (any Error).self) { try SQLite(path: missing.path, mode: .readExisting) }
+        #expect(throws: (any Error).self) { try SQLite.exclusiveGate(at: missing) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: missing.deletingLastPathComponent().path).isEmpty)
-        _ = try Repository(url: databaseURL)
-        let existing = try SQLite(path: databaseURL.path, mode: .readExisting)
-        #expect(throws: (any Error).self) { try existing.execute("CREATE TABLE intruder(x)") }
-        #expect(throws: (any Error).self) { try existing.execute("PRAGMA user_version = 9") }
-        #expect(try existing.query("PRAGMA user_version")[0].int("user_version") == Repository.schemaVersion)
     }
 }
 
 extension RepositoryTests {
     /// An unversioned WAL-mode file is an older library whose content lived in a `-wal` that is
-    /// now gone (older builds switched to WAL before creating their schema). The read-write probe
-    /// fallback can open it, but it is refused, unchanged, rather than initialized as a new library.
+    /// now gone (older builds switched to WAL before creating their schema). The startup probe
+    /// must refuse to initialize it as a new library.
     @Test func unversionedWALFileWithoutItsWALIsNotReset() throws {
         _ = try Repository(url: databaseURL) // supplies a real, stale -shm for the second case
         for keepSHM in [false, true] {
@@ -92,7 +88,7 @@ extension RepositoryTests {
             }
             for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: lost.path + suffix) }
             if keepSHM { try FileManager.default.copyItem(atPath: databaseURL.path + "-shm", toPath: lost.path + "-shm") }
-            #expect(Repository.headerIsWAL(lost) && Repository.fileSize(lost) > 0)
+            #expect(try SQLite(path: lost.path, mode: .unopened).hasWALHeader() && Repository.fileSize(lost) > 0)
             #expect(sidecarsExist(lost) == [false, keepSHM])
             let before = try Data(contentsOf: lost)
             do { _ = try Repository(url: lost); Issue.record("An unversioned WAL-mode file was initialized") }

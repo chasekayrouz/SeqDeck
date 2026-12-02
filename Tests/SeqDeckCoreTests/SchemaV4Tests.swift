@@ -119,7 +119,8 @@ extension RepositoryTests {
             var rows = [String: [[String: String]]]()
             for (table, order) in contentTables(schema) { rows[table] = try textRows(before, "SELECT * FROM \(table) ORDER BY \(order)") }
             let oldVersions = schema == 3 ? try textRows(before, "SELECT \(RepositorySchema.v3VersionColumns) FROM record_versions ORDER BY record_id, number") : []
-            let repo = try Repository(url: url)
+            before.close()
+            let repo = try Repository(url: url, upgrade: .approved(from: schema))
             let after = try SQLite(path: url.path)
             #expect(try pragma(after, "user_version") == 4)
             #expect(try pragma(after, "application_id") == RepositorySchema.applicationID)
@@ -152,8 +153,10 @@ extension RepositoryTests {
             #expect(try textRows(backup, "SELECT * FROM records ORDER BY id") == rows["records"])
             try RepositorySnapshots.validate(backup)
             // Reopening a v4 library migrates nothing and keeps the identity.
+            after.close()
+            await repo.closeForRelaunch()
             _ = try Repository(url: url)
-            #expect(try after.query("SELECT id FROM library_identity")[0].string("id") == identity[0].string("id"))
+            #expect(try SQLite(path: url.path, mode: .readOnly).query("SELECT id FROM library_identity")[0].string("id") == identity[0].string("id"))
         }
     }
 
@@ -161,7 +164,7 @@ extension RepositoryTests {
         _ = try Repository(url: databaseURL)
         let migratedURL = directory.appendingPathComponent("migrated.sqlite")
         try releasedV3(at: migratedURL)
-        _ = try Repository(url: migratedURL)
+        _ = try Repository(url: migratedURL, upgrade: .approved(from: 3))
         func normalized(_ db: SQLite) throws -> [String] {
             try db.query("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").map {
                 $0.string("type") + ":" + $0.string("name") + ":" + $0.string("sql").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
@@ -194,7 +197,7 @@ extension RepositoryTests {
             for (table, order) in contentTables(3) + [("record_versions", "id")] { rows[table] = try textRows(db, "SELECT * FROM \(table) ORDER BY \(order)") }
             let backups = directory.appendingPathComponent("stage-backups-\(index)")
             #expect(throws: (any Error).self) {
-                try Migrations.apply(db, current: 3, target: 4, backupDirectory: backups, steps: [4: { connection in
+                try Migrations.apply(db, current: 3, target: 4, upgrade: .approved(from: 3), backupDirectory: backups, steps: [4: { connection in
                     try RepositorySchema.migrateToV4(connection, checkpoint: { if $0 == stage { throw Injected.failure } })
                 }])
             }
@@ -209,7 +212,7 @@ extension RepositoryTests {
             #expect(snapshots.count == 1)
             try RepositorySnapshots.validate(SQLite(path: try #require(snapshots.first).path, mode: .readOnly))
             // The same connection then upgrades normally.
-            try Migrations.apply(db, current: 3, target: 4, backupDirectory: backups, steps: RepositorySchema.migrations)
+            try Migrations.apply(db, current: 3, target: 4, upgrade: .approved(from: 3), backupDirectory: backups, steps: RepositorySchema.migrations)
             #expect(try pragma(db, "user_version") == 4 && pragma(db, "foreign_keys") == 1 && pragma(db, "legacy_alter_table") == legacy)
         }
     }
@@ -230,7 +233,7 @@ extension RepositoryTests {
             let schema = try storedSchema(db)
             let versions = try textRows(db, "SELECT * FROM record_versions ORDER BY id")
             #expect(throws: (any Error).self) {
-                try Migrations.apply(db, current: 3, target: 4, backupDirectory: self.directory.appendingPathComponent("tamper-backups-\(index)"), steps: [4: { connection in
+                try Migrations.apply(db, current: 3, target: 4, upgrade: .approved(from: 3), backupDirectory: self.directory.appendingPathComponent("tamper-backups-\(index)"), steps: [4: { connection in
                     try RepositorySchema.migrateToV4(connection, checkpoint: { if $0 == stage { try connection.execute(sql) } })
                 }])
             }
@@ -243,7 +246,7 @@ extension RepositoryTests {
         try releasedV3(at: databaseURL)
         let blocked = try file("blocked-v4-backups", "Synthetic blocking file")
         let original = try Data(contentsOf: databaseURL)
-        #expect(throws: (any Error).self) { try Repository(url: self.databaseURL, backupDirectory: blocked) }
+        #expect(throws: (any Error).self) { try Repository(url: self.databaseURL, backupDirectory: blocked, upgrade: .approved(from: 3)) }
         #expect(try Data(contentsOf: databaseURL) == original)
         let db = try SQLite(path: databaseURL.path)
         #expect(try pragma(db, "user_version") == 3 && pragma(db, "foreign_keys") == 1)
@@ -257,7 +260,7 @@ extension RepositoryTests {
         #expect(throws: (any Error).self) { try Repository(url: newer) }
         #expect(try Data(contentsOf: newer) == newerBytes)
         #expect(throws: (any Error).self) {
-            try Migrations.apply(db, current: 5, target: 4, backupDirectory: self.directory, steps: RepositorySchema.migrations)
+            try Migrations.apply(db, current: 5, target: 4, upgrade: .approved(from: 5), backupDirectory: self.directory, steps: RepositorySchema.migrations)
         }
         // Newer, unrelated-application and pre-v4-with-ID backups are refused by restore.
         let repo = try Repository(url: directory.appendingPathComponent("live.sqlite"))
@@ -277,7 +280,7 @@ extension RepositoryTests {
 
     @Test func v4ForeignKeysAndGuardsAreEnforcedByTheLinkedSQLite() async throws {
         try releasedV3(at: databaseURL)
-        let repo = try Repository(url: databaseURL)
+        let repo = try Repository(url: databaseURL, upgrade: .approved(from: 3))
         let live = "22222222-2222-4222-8222-222222222222", trashed = "55555555-5555-4555-8555-555555555555"
         let first = try await repo.versionIDs(recordID: live)[0], other = try await repo.record(id: trashed).versionID
         let head = try await repo.record(id: live).versionID

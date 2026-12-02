@@ -9,6 +9,7 @@ mkdir -p "$seqdeck_output"
 seqdeck_run="$(mktemp -d "$seqdeck_output/run.XXXXXX")"
 printf 'Isolated startup fixtures: %s\nEvidence: %s\n' "$seqdeck_temp" "$seqdeck_run"
 python3 - "$seqdeck_bin/SeqDeck" "$seqdeck_temp" "$seqdeck_run" <<'PYRUN'
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 import codecs
@@ -17,6 +18,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import uuid
 
 exe, temporary, output = sys.argv[1:]
@@ -111,6 +113,41 @@ with closing(sqlite3.connect(opening_db)) as source:
     for destination in (baseline, quit_db):
         with closing(sqlite3.connect(destination)) as target:
             source.backup(target)
+def protected_files(path):
+    # Read in a child process: closing any descriptor to a file drops this process's own POSIX
+    # locks on it, and this process may be the SQLite holder whose lock the busy case relies on.
+    reader = ("import hashlib, json, sys; from pathlib import Path; d = Path(sys.argv[1]); "
+              "print(json.dumps({p.name: hashlib.sha256(p.read_bytes()).hexdigest() "
+              "for p in sorted(d.iterdir()) if p.is_file() and p.name != sys.argv[2]}))")
+    return json.loads(subprocess.check_output([sys.executable, "-c", reader, str(path.parent), path.with_suffix(".lock").name]))
+
+busy, busy_db = make_case("busy")
+released(busy_db, 0)
+with ThreadPoolExecutor(max_workers=1) as runner:
+    with closing(sqlite3.connect(busy_db)) as holder:
+        assert holder.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        holder.execute("SELECT count(*) FROM records").fetchone()
+        held_bytes = protected_files(busy_db)
+        result = runner.submit(run, "busy", busy, busy_db)
+        while not (busy / "in-use-shown").exists():
+            if result.done():
+                result.result()
+                raise SystemExit("Busy case ended before it showed the in-use screen")
+            time.sleep(0.05)
+        assert protected_files(busy_db) == held_bytes, "busy refusal changed library files"
+    # SQLite itself can checkpoint or remove sidecars when the holder closes.
+    released_bytes = protected_files(busy_db)
+    (busy / "holder-closed").touch()
+    result.result()
+assert protected_files(busy_db) == released_bytes, "retry or quit changed library files"
+assert not (busy_db.parent / "Backups").exists()
+
+decline, decline_db = make_case("decline")
+released(decline_db, 0)
+unchanged = protected_files(decline_db)
+run("decline", decline, decline_db)
+assert protected_files(decline_db) == unchanged
+assert not (decline_db.parent / "Backups").exists()
 run("opening", opening, opening_db)
 run("quit", quit_artifacts, quit_db)
 verify_quit(quit_db, baseline, quit_artifacts)

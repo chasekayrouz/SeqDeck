@@ -6,14 +6,56 @@ import SeqDeckCore
 @testable import SeqDeckApp
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct LibraryStartupTests {
+    @Test func markerCollisionRefusesLaunchBeforeCreatingFiles() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("new")
+        var names = ["library.initialized"]
+        if pathconf(root.path, _PC_CASE_SENSITIVE) == 0 { names.append("library.INITIALIZED") }
+        for name in names {
+            let url = folder.appendingPathComponent(name)
+            let result = LibraryLocation.resolve(bundleIdentifier: nil, environment: [:], arguments: [],
+                                                 override: url, applicationSupport: root)
+            guard case .failure(let refusal) = result else { Issue.record("Accepted marker as library"); continue }
+            #expect(refusal.reason.contains("initialization marker"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        let missing = root.appendingPathComponent("new.sqlite")
+        try FileManager.default.createSymbolicLink(at: LibraryLocation.markerURL(for: missing), withDestinationURL: missing)
+        let result = LibraryLocation.resolve(bundleIdentifier: nil, environment: [:], arguments: [],
+                                             override: missing, applicationSupport: root)
+        #expect(throws: LibraryRefusal.self) { try result.get() }
+        #expect(!FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    @Test func markerLinkedToLibraryBlocksOpenAndRecovery() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("db.sqlite"), marker = LibraryLocation.markerURL(for: url)
+        let original = Data("damaged library".utf8)
+        try original.write(to: url)
+        let session = LibrarySession(databaseURL: url)
+        await session.open()
+        try #require(session.recoveryError != nil)
+        try FileManager.default.createSymbolicLink(at: marker, withDestinationURL: url)
+        await #expect(throws: LibraryOpenError.libraryChanged) { try await session.recoverUnopened(from: root.appendingPathComponent("missing")) }
+        guard case .libraryChanged = session.openState else { Issue.record("Expected changed-library screen"); return }
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.linkItem(at: url, to: marker)
+        await session.continueOpening(.refuse)
+        guard case .libraryChanged = session.openState else { Issue.record("Expected changed-library screen"); return }
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try Data(contentsOf: marker) == original)
+    }
+
     @Test func simultaneousWindowsWaitForOneMigrationAndReplayFinderOpensInOrder() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("repository.sqlite")
         try installReleasedV3(at: url)
-        let gate = OpenGate()
+        let gate = OpenGate(on: .approved(from: 3))
         defer { gate.release() }
-        let library = LibrarySession(databaseURL: url) { try await gate.open($0) }
+        let library = LibrarySession(databaseURL: url) { url, approval in try await gate.open(url, approval) }
         let recordID = "22222222-2222-4222-8222-222222222222"
         let folderID = "44444444-4444-4444-8444-444444444444"
         let saved = WorkspaceList(windows: [
@@ -36,7 +78,8 @@ import SeqDeckCore
         delegate.windows = windows
         let window = NSWindow() // Bind an unordered window without running the application event loop.
         windows.bind(window, id: RepositoryWindows.primaryID)
-        let firstStart = Task { await primary.start() }
+        await library.open()
+        let firstStart = Task { await library.continueOpening(.approved(from: 3)) }
         await gate.waitForEntry()
         let secondStarted = AsyncStream<Void>.makeStream()
         let secondStart = Task {
@@ -98,7 +141,7 @@ import SeqDeckCore
         let backup = try await seed.backup()
         let gate = OpenGate()
         defer { gate.release() }
-        let library = LibrarySession(databaseURL: url) { try await gate.open($0) }
+        let library = LibrarySession(databaseURL: url) { url, approval in try await gate.open(url, approval) }
         let state = WorkspaceState(location: folderID, tabIDs: ids, activeID: ids.first)
         try WorkspaceList(windows: [state]).save(to: library.workspaceURL)
         let windows = RepositoryWindows(library: library)
@@ -140,12 +183,13 @@ import SeqDeckCore
         let url = directory.appendingPathComponent("repository.sqlite")
         try installReleasedV3(at: url)
         do {
-            let gate = OpenGate()
+            let gate = OpenGate(on: .approved(from: 3))
             defer { gate.release() }
-            let library = LibrarySession(databaseURL: url) { try await gate.open($0) }
+            let library = LibrarySession(databaseURL: url) { url, approval in try await gate.open(url, approval) }
             let windows = RepositoryWindows(library: library)
             windows.primary.backUpOnQuit = backupEnabled
-            let start = Task { await windows.primary.start() }
+            await library.open()
+            let start = Task { await library.continueOpening(.approved(from: 3)) }
             await gate.waitForEntry()
             windows.openFiles([try fasta("Queued", bases: "AACCGG", in: directory)])
             let replies = AsyncStream<Void>.makeStream()
@@ -186,9 +230,9 @@ import SeqDeckCore
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("repository.sqlite")
         try installReleasedV3(at: url)
-        let gate = OpenGate()
+        let gate = OpenGate(on: .approved(from: 3))
         defer { gate.release() }
-        let library = LibrarySession(databaseURL: url) { try await gate.open($0) }
+        let library = LibrarySession(databaseURL: url) { url, approval in try await gate.open(url, approval) }
         let recordID = "22222222-2222-4222-8222-222222222222"
         let folderID = "44444444-4444-4444-8444-444444444444"
         let saved = WorkspaceList(windows: [
@@ -203,7 +247,8 @@ import SeqDeckCore
         windows.restoreRemaining { restored.append($0) }
         let secondID = try #require(restored.first)
         let second = try #require(windows.model(for: secondID))
-        let start = Task { await second.start() }
+        await library.open()
+        let start = Task { await library.continueOpening(.approved(from: 3)) }
         await gate.waitForEntry()
 
         #expect(windows.shouldClose(RepositoryWindows.primaryID))
@@ -296,11 +341,13 @@ import SeqDeckCore
         let recoveredURL = directory.appendingPathComponent("damaged/repository.sqlite")
         try FileManager.default.createDirectory(at: recoveredURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("damaged".utf8).write(to: recoveredURL)
-        let damaged = LibrarySession(databaseURL: recoveredURL)
-        await damaged.open()
-        #expect(damaged.recoveryError != nil)
-        #expect(try await damaged.recoverUnopened(from: backup) != nil)
-        #expect(damaged.repository != nil)
+        do {
+            let damaged = LibrarySession(databaseURL: recoveredURL)
+            await damaged.open()
+            #expect(damaged.recoveryError != nil)
+            #expect(try await damaged.recoverUnopened(from: backup) != nil)
+            #expect(damaged.repository != nil)
+        }
         // A relaunch finds the files as they are now, even if the process ends here.
         let relaunched = LibrarySession(databaseURL: recoveredURL)
         await relaunched.open()
@@ -324,7 +371,7 @@ import SeqDeckCore
         let sidecar = URL(fileURLWithPath: url.path + suffix)
         let bytes = Data("changes not yet checkpointed".utf8)
         try bytes.write(to: sidecar)
-        let session = LibrarySession(databaseURL: url) { _ in
+        let session = LibrarySession(databaseURL: url) { _, _ in
             Issue.record("The repository was opened")
             throw SeqDeckError.message("unexpected open")
         }
@@ -346,9 +393,207 @@ import SeqDeckCore
         let model = AppModel(databaseURL: url)
         try Data("blocks the backup directory".utf8).write(to: model.backupDirectory)
         await model.start()
+        await model.library.continueOpening(.approved(from: 3))
         #expect(model.recoveryError?.localizedCaseInsensitiveContains("backup") == true)
         #expect(model.repository == nil && !model.initialWorkspaceLoaded)
         #expect(try pragma("user_version", at: url) == 3)
+    }
+
+    @Test func secondLaunchRefusesInAChildBeforePresentation() async throws {
+        let temp = try temporaryDirectory()
+        let canonical = try #require(realpath(temp.path, nil))
+        defer { free(canonical) }
+        let directory = URL(fileURLWithPath: String(cString: canonical))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // The alias lock sorts first and does not exist yet. The destination lock
+        // already belongs to this process, exercising partial acquisition cleanup.
+        let real = directory.appendingPathComponent("z.sqlite"), alias = directory.appendingPathComponent("a.sqlite")
+        try installReleasedV3(at: real)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: real)
+        let workspace = real.deletingPathExtension().appendingPathExtension("workspace.json")
+        try Data("existing workspace".utf8).write(to: workspace)
+        _ = try SeqDeckLauncher.prepareLibrary(.success(.explicit(real)), version: "1.2.3").get()
+        func snapshot() throws -> [String: Data] {
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            return try Dictionary(uniqueKeysWithValues: names.map { ($0, try Data(contentsOf: directory.appendingPathComponent($0))) })
+        }
+        var expected = try snapshot()
+        expected["a.lock"] = Data()
+        let result = try await #require(processExitsWith: .exitCode(EX_CONFIG), observing: [\.standardOutputContent]) { [alias = alias as URL, directory = directory as URL] in
+            let location = LibraryLocation.resolve(bundleIdentifier: nil, environment: ["SEQDECK_DATABASE_PATH": alias.path],
+                                                   arguments: [], override: nil, applicationSupport: directory.appendingPathComponent("test-support"))
+            guard case .failure(let refusal) = SeqDeckLauncher.prepareLibrary(location, version: "2.0.0") else { exit(EXIT_FAILURE) }
+            FileHandle.standardOutput.write(Data((refusal.title + "\n" + refusal.reason).utf8))
+            exit(EX_CONFIG)
+        }
+        let message = String(decoding: result.standardOutputContent, as: UTF8.self)
+        #expect(message.contains("This library is already open.\nSeqDeck 1.2.3 (process ID \(getpid())) has this library open. This launch didn’t change the library itself."))
+        let after = try snapshot()
+        #expect(after.keys.sorted() == expected.keys.sorted())
+        for (name, bytes) in expected { #expect(after[name] == bytes, "File changed: \(name)") }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: alias.path) == real.path)
+    }
+
+    @Test func quitAtUpgradePromptLeavesOriginalLibraryAndWorkspaceIntact() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("repository.sqlite")
+        try installReleasedV3(at: url)
+        let library = LibrarySession(databaseURL: url)
+        let saved = WorkspaceList(windows: [WorkspaceState(), WorkspaceState()])
+        try saved.save(to: library.workspaceURL)
+        let database = try Data(contentsOf: url), workspace = try Data(contentsOf: library.workspaceURL)
+        let windows = RepositoryWindows(library: library)
+        await windows.primary.start()
+        guard case .awaitingUpgrade(3, 4) = library.openState else { Issue.record("Expected upgrade confirmation"); return }
+        #expect(library.openTask == nil && library.recoveryError == nil && !windows.primary.canMutate)
+        #expect(windows.shouldClose(RepositoryWindows.primaryID))
+        windows.didClose(RepositoryWindows.primaryID)
+        windows.primary.backUpOnQuit = true
+        #expect(windows.primary.beginQuitBackup { _ in Issue.record("Quit unexpectedly started a backup") } == .terminateNow)
+        #expect(!library.quitBackupRunning)
+        #expect(windows.terminationReply() == .terminateNow)
+        #expect(try Data(contentsOf: url) == database && Data(contentsOf: library.workspaceURL) == workspace)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: directory.path)) == ["repository.sqlite", "repository.workspace.json"])
+    }
+
+    @Test func quitWaitingForFormatCheckRunsBackupDecisionAtTheUpgradePrompt() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("repository.sqlite")
+        try installReleasedV3(at: url)
+        let bytes = try Data(contentsOf: url)
+        let gate = OpenGate()
+        defer { gate.release() }
+        let library = LibrarySession(databaseURL: url) { try await gate.open($0, $1) }
+        let windows = RepositoryWindows(library: library)
+        windows.primary.backUpOnQuit = true
+        let start = Task { await windows.primary.start() }
+        await gate.waitForEntry()
+        let reply = AsyncStream<Bool>.makeStream()
+        let decision = windows.terminationReply {
+            reply.continuation.yield($0)
+            reply.continuation.finish()
+        }
+        try #require(decision == .terminateLater)
+        gate.release()
+        var replies: [Bool] = []
+        for await value in reply.stream { replies.append(value) }
+        await start.value
+        guard case .awaitingUpgrade(3, 4) = library.openState else { Issue.record("Expected an unapproved upgrade"); return }
+        #expect(replies == [true] && !library.quitBackupRunning)
+        #expect(try Data(contentsOf: url) == bytes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["repository.sqlite"])
+    }
+
+    @Test func changedLibraryAtLaunchOffersQuitAndRelaunch() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("alias.sqlite"), target = directory.appendingPathComponent("first.sqlite")
+        try Data().write(to: target)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+        let location = LibraryLocation.resolve(bundleIdentifier: nil, environment: [:], arguments: [],
+                                               override: url, applicationSupport: directory)
+        _ = try location.get()
+        try FileManager.default.removeItem(at: target)
+        guard case .failure(let refusal) = SeqDeckLauncher.prepareLibrary(location, version: "1.2.3") else {
+            Issue.record("Expected launch refusal"); return
+        }
+        #expect(refusal.title == "SeqDeck could not lock this library.")
+        #expect(refusal.reason == "The library or its lock file changed during launch. Quit SeqDeck and open it again.")
+    }
+
+    @Test(arguments: ["upgrade", "in use", "recovery"], ["second.sqlite", "first.db"])
+    func delayedOpenRefusesRetargetedDatabaseLink(screen: String, secondName: String) async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.sqlite"), second = directory.appendingPathComponent(secondName)
+        let alias = directory.appendingPathComponent("alias.sqlite")
+        if screen == "recovery" { try Data("damaged".utf8).write(to: first) }
+        else { try installReleasedV3(at: first) }
+        try installReleasedV3(at: second)
+        let before = try Data(contentsOf: second)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: first)
+        let lock = try SeqDeckLauncher.prepareLibrary(.success(.explicit(alias)), version: "1.2.3").get()
+        let session = LibrarySession(location: .explicit(alias), lock: lock) { url, approval in
+            if screen == "in use" { throw LibraryOpenError.inUse }
+            return try Repository(url: url, upgrade: approval, lock: lock)
+        }
+        await session.open()
+        switch (screen, session.openState) {
+        case ("upgrade", .awaitingUpgrade(3, 4)), ("in use", .inUse), ("recovery", .failed): break
+        default: Issue.record("Unexpected initial startup screen"); return
+        }
+        try FileManager.default.removeItem(at: alias)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: second)
+        if screen == "recovery" {
+            await #expect(throws: LibraryOpenError.libraryChanged) { try await session.recoverUnopened(from: first) }
+        } else {
+            await session.continueOpening(screen == "upgrade" ? .approved(from: 3) : .refuse)
+        }
+        guard case .libraryChanged = session.openState else { Issue.record("Expected changed-library screen"); return }
+        #expect(try Data(contentsOf: second) == before)
+        #expect(FileManager.default.fileExists(atPath: LibraryLock.url(for: second).path) == (secondName == "first.db"))
+        #expect(!FileManager.default.fileExists(atPath: session.backupDirectory.path))
+    }
+
+    @Test func approvalLoadsEveryWaitingWorkspace() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("repository.sqlite")
+        try installReleasedV3(at: url)
+        let library = LibrarySession(databaseURL: url)
+        let windows = RepositoryWindows(library: library)
+        let second = try #require(windows.model(for: windows.prepareWindow()))
+        await windows.primary.start()
+        await second.start()
+        #expect(!second.workspaceReady && !windows.primary.workspaceReady)
+        await library.continueOpening(.refuse)
+        await library.continueOpening(.approved(from: 2))
+        guard case .awaitingUpgrade(3, 4) = library.openState else { Issue.record("A stale press authorized an upgrade"); return }
+        #expect(!FileManager.default.fileExists(atPath: library.backupDirectory.path))
+        await library.continueOpening(.approved(from: 3))
+        #expect(library.repository != nil && windows.primary.workspaceReady && second.workspaceReady)
+        #expect(windows.primary.repository === second.repository)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: library.backupDirectory.path).count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func recoveryRefusesAnotherProcessesSQLiteLocks(shm: Bool) async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let active = directory.appendingPathComponent("repository.sqlite")
+        let damaged = Data("damaged repository".utf8)
+        try damaged.write(to: active)
+        let library = LibrarySession(databaseURL: active)
+        await library.open()
+        try #require(library.recoveryError != nil)
+        let seed = try Repository(url: directory.appendingPathComponent("seed/repository.sqlite"))
+        let backup = try await seed.backup()
+        let entry = shm ? URL(fileURLWithPath: active.path + "-shm") : active
+        if shm { try Data().write(to: entry) }
+        let child = Process(), output = Pipe(), input = Pipe()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        child.arguments = ["-I", "-c", """
+            import fcntl, sys
+            file = open(sys.argv[1], "rb")
+            fcntl.lockf(file, fcntl.LOCK_SH, 1, int(sys.argv[2]))
+            print("R", end="", flush=True)
+            sys.stdin.read()
+            """, entry.path, shm ? "128" : "1073741826"]
+        child.standardOutput = output
+        child.standardInput = input
+        try child.run()
+        defer { try? input.fileHandleForWriting.close(); child.waitUntilExit() }
+        try output.fileHandleForWriting.close()
+        try #require(try output.fileHandleForReading.read(upToCount: 1) == Data("R".utf8))
+        await #expect(throws: LibraryOpenError.inUse) { try await library.recoverUnopened(from: backup) }
+        guard case .inUse = library.openState else { Issue.record("Expected in-use screen"); return }
+        #expect(library.recoveryError == nil && library.openTask == nil)
+        await library.continueOpening(.refuse)
+        guard case .inUse = library.openState else { Issue.record("Retry offered recovery over a locked file"); return }
+        #expect(try Data(contentsOf: active) == damaged)
+        #expect(!FileManager.default.fileExists(atPath: library.backupDirectory.path))
     }
 
     private func temporaryDirectory() throws -> URL {
@@ -394,21 +639,24 @@ private final class OpenGate: Sendable {
     }
 
     let attempts = Attempts()
+    private let waitingFor: LibraryUpgrade
+    init(on approval: LibraryUpgrade = .refuse) { waitingFor = approval }
     private let entered = AsyncStream<Void>.makeStream()
     private let unblocked = AsyncStream<Void>.makeStream()
 
-    func open(_ url: URL) async throws -> Repository {
+    func open(_ url: URL, _ upgrade: LibraryUpgrade) async throws -> Repository {
+        guard upgrade == waitingFor else { return try openOffMain(url, upgrade) }
         await attempts.record()
         entered.continuation.finish()
         for await _ in unblocked.stream {}
-        return try openOffMain(url)
+        return try openOffMain(url, upgrade)
     }
 
     func waitForEntry() async { for await _ in entered.stream {} }
     func release() { unblocked.continuation.finish() }
 
-    private func openOffMain(_ url: URL) throws -> Repository {
+    private func openOffMain(_ url: URL, _ upgrade: LibraryUpgrade) throws -> Repository {
         #expect(!Thread.isMainThread)
-        return try Repository(url: url)
+        return try Repository(url: url, upgrade: upgrade)
     }
 }

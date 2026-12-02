@@ -106,22 +106,30 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 175, ideal: 205, max: 300)
         } detail: {
             VStack(spacing: 0) {
-                if model.browserVisible {
-                    browser.frame(height: shownBrowserHeight)
-                    PaneDivider(orientation: .horizontal, size: $browserHeight, range: 130...browserLimit, growsTowardStart: false)
-                }
-                workspace.disabled(model.busy || model.quitBackupRunning)
-                Divider()
-                status.padding(.horizontal, 12).frame(height: 30)
-            }.background(Color(nsColor: .windowBackgroundColor))
-            .background(GeometryReader { geometry in
-                Color.clear.onAppear { detailSize = geometry.size }.onChange(of: geometry.size) { _, size in detailSize = size }
-            })
+                UpdateBanner(unobstructed: !showFolder && model.error == nil && !model.library.restoring && !model.library.terminating
+                             && model.importReview == nil && !model.importPresentationBlocked)
+                repositoryDetail
+            }
         }
         .navigationTitle(model.active?.summary.name ?? "SeqDeck")
         .navigationSubtitle(model.active.map { model.placementPath($0.summary) } ?? "")
 
         .toolbar { repositoryToolbar }
+    }
+
+    private var repositoryDetail: some View {
+        VStack(spacing: 0) {
+            if model.browserVisible {
+                browser.frame(height: shownBrowserHeight)
+                PaneDivider(orientation: .horizontal, size: $browserHeight, range: 130...browserLimit, growsTowardStart: false)
+            }
+            workspace.disabled(model.busy || model.quitBackupRunning)
+            Divider()
+            status.padding(.horizontal, 12).frame(height: 30)
+        }.background(Color(nsColor: .windowBackgroundColor))
+        .background(GeometryReader { geometry in
+            Color.clear.onAppear { detailSize = geometry.size }.onChange(of: geometry.size) { _, size in detailSize = size }
+        })
     }
 
     @ToolbarContentBuilder private var repositoryToolbar: some ToolbarContent {
@@ -220,7 +228,16 @@ struct ContentView: View {
         Group {
             if model.initialWorkspaceLoaded { observedNavigation }
             else if model.recoveryError != nil && !model.library.terminating { recoveryMode }
-            else { loadingRepository }
+            else if case let .awaitingUpgrade(from, to) = model.library.openState, !model.library.terminating {
+                let version = SeqDeckLauncher.version
+                startupDecision("Upgrade this library for SeqDeck \(version)?",
+                                "This library is in format \(from). SeqDeck \(version) uses format \(to). SeqDeck first saves a complete backup in the library’s Backups folder. After the upgrade, versions of SeqDeck made for an older library format can’t open this library.\n\nQuit every other copy of SeqDeck before you continue.",
+                                action: "Upgrade Library", approval: .approved(from: from))
+            } else if case .libraryChanged = model.library.openState, !model.library.terminating {
+                startupDecision("Check this library again.", LibraryOpenError.libraryChanged.localizedDescription, action: "Try Again", approval: .refuse)
+            } else if case .inUse(let message) = model.library.openState, !model.library.terminating {
+                startupDecision("Another program is using this library.", message, action: "Try Again", approval: .refuse)
+            } else { loadingRepository }
         }
         .alert("New Folder", isPresented: $showFolder) {
             TextField("Folder name", text: $folderName)
@@ -234,6 +251,18 @@ struct ContentView: View {
         } message: { Text(model.error ?? "") }
     }
 
+    private func startupDecision(_ title: String, _ message: String, action: String, approval: LibraryUpgrade) -> some View {
+        VStack(spacing: 16) {
+            Text(title).font(.title2.weight(.semibold))
+            Text(message).multilineTextAlignment(.center).frame(maxWidth: 460)
+            HStack {
+                Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut(.cancelAction)
+                Button(action) { Task { await model.library.continueOpening(approval) } }
+            }
+        }
+        .padding(36).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var loadingRepository: some View {
         VStack(spacing: 16) {
             ProgressView()
@@ -241,7 +270,7 @@ struct ContentView: View {
                 .font(.title2.weight(.semibold))
             Text(model.library.terminating
                  ? "SeqDeck is finishing library startup and checking your backup preference before quitting."
-                 : "SeqDeck checks your library and upgrades it if needed. Large libraries can take a while.")
+                 : "SeqDeck is checking your library. Large libraries can take a while.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
             Button("Quit SeqDeck") { NSApp.terminate(nil) }.disabled(model.library.terminating)

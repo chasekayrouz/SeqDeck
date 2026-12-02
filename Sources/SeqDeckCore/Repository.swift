@@ -13,70 +13,41 @@ public actor Repository {
     public nonisolated let backupDirectory: URL
     public static let schemaVersion = 4
 
-    public init(url: URL, backupDirectory: URL? = nil) throws {
-        databaseURL = url.standardizedFileURL
-        self.backupDirectory = backupDirectory ?? url.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let existed = FileManager.default.fileExists(atPath: url.path)
-        // A link whose destination can't be found: SQLite could create the destination and use that folder's sidecars.
-        if !existed, let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path) {
-            throw SeqDeckError.message("The repository file at \(url.path) is a symbolic link to \(destination), which is missing or can't be reached. No library was opened or created; check where the link leads and its permissions.")
-        }
-        // SQLite follows a symbolic link to the database and uses the target's sidecars.
-        let target = url.resolvingSymlinksInPath()
-        // Sidecars without their database belong to a library that was moved or deleted. Creating
-        // the database would make SQLite delete that WAL and every change not yet checkpointed.
-        // A zero-length database file counts as missing: opening it would do the same.
-        if !existed || Self.fileSize(target) == 0,
-           let sidecar = ["-wal", "-shm"].first(where: { suffix in
-               [url, target].contains { FileManager.default.fileExists(atPath: $0.path + suffix) } }) {
-            throw SeqDeckError.message("The repository file is missing or empty at \(url.path), but its \(sidecar) file remains. No library was created and nothing was changed; restore the repository file or choose a SeqDeck backup.")
-        }
-        if existed {
-            let probe = try SQLite.probe(path: url.path)
-            let applicationID = try probe.query("PRAGMA application_id").first?.int("application_id") ?? 0
-            let hasBundleManifest = try !probe.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bundle_info'").isEmpty
-            guard applicationID != ShareBundle.applicationID, !hasBundleManifest else { throw ShareBundle.notARepository }
-            let version = try probe.query("PRAGMA user_version").first?.int("user_version") ?? 0
-            // SeqDeck creates a library in rollback mode and switches to WAL only after its schema
-            // exists. A WAL-mode file that is still unversioned kept its content in a `-wal` that is
-            // now gone (older builds switched first); initializing it would reset that library.
-            if version == 0, Self.headerIsWAL(target) {
-                throw SeqDeckError.message("The repository file at \(url.path) is a write-ahead-log library whose -wal file, which held its content, is missing. The database file was not changed; restore the -wal file beside it or choose a SeqDeck backup.")
+    public init(url: URL, backupDirectory: URL? = nil, upgrade: LibraryUpgrade = .refuse, lock: LibraryLock.Held? = nil) throws {
+        try lock?.require(for: url)
+        let backups = backupDirectory ?? url.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+        let existing = try Self.existingLibrary(url)
+        let connection: SQLite
+        if existing {
+            let checked = try Self.checkExisting(url, upgrade: upgrade, backupDirectory: backups, lock: lock)
+            try lock?.require(for: url, opened: checked.identity)
+            connection = try checked.openSession(at: url)
+        } else {
+            guard upgrade == .refuse else { throw LibraryOpenError.libraryChanged }
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            connection = try SQLite(path: url.path, mode: .snapshot)
+            // A noncooperating program could create a file between the existence
+            // check and sqlite3_open. Never initialize a stamped database as empty.
+            guard try connection.query("PRAGMA user_version")[0].int("user_version") == 0,
+                  try connection.query("PRAGMA application_id")[0].int("application_id") == 0 else {
+                throw LibraryOpenError.libraryChanged
             }
-            guard applicationID == (version >= 4 ? RepositorySchema.applicationID : 0) else {
-                throw SeqDeckError.message("This file is not a SeqDeck repository (application ID \(applicationID)). It was not changed.")
-            }
-            if version == Self.schemaVersion { try RepositorySnapshots.validate(probe) }
-            else if version > Self.schemaVersion {
-                throw SeqDeckError.message("This repository was created by a newer SeqDeck. Update SeqDeck to open it; no data was reset.")
-            }
+            try lock?.require(for: url, opened: connection.fileIdentity())
+            try Migrations.apply(connection, current: 0, target: Self.schemaVersion,
+                                 backupDirectory: backups, steps: RepositorySchema.migrations)
+            try connection.startWALSession()
         }
-        // WAL conversion writes the database header. Keep the migration backup gate ahead of it.
-        let connection = try SQLite(path: url.path, mode: .snapshot)
-        let version = try connection.query("PRAGMA user_version").first?.int("user_version") ?? 0
-        guard version <= Self.schemaVersion else {
-            throw SeqDeckError.message("This repository was created by a newer SeqDeck. Update SeqDeck to open it; no data was reset.")
-        }
-        try Migrations.apply(connection, current: version, target: Self.schemaVersion,
-                             backupDirectory: self.backupDirectory, steps: RepositorySchema.migrations)
-        try connection.execute("PRAGMA journal_mode = WAL")
-        // The linked SQLite creates the WAL sidecars on the first read after the switch. Without
-        // them a process ending now would leave a WAL-mode file that a read-only probe cannot open.
-        _ = try connection.query("SELECT count(*) FROM sqlite_master")
+        self.init(connection: connection, url: url, backupDirectory: backups)
+    }
+
+    init(connection: SQLite, url: URL, backupDirectory: URL) {
         db = connection
+        databaseURL = url.standardizedFileURL
+        self.backupDirectory = backupDirectory
     }
 
     static func fileSize(_ url: URL) -> Int {
         ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
-    }
-
-    /// Bytes 18 and 19 of an SQLite header are the file format versions: 2 means WAL mode.
-    static func headerIsWAL(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        guard let header = try? handle.read(upToCount: 20), header.count == 20 else { return false }
-        return header[header.startIndex + 18] == 2 || header[header.startIndex + 19] == 2
     }
 
     public func folders() throws -> [Folder] {

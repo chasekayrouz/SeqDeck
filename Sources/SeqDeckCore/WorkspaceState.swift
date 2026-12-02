@@ -16,7 +16,7 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
     }
 
     public static func load(from url: URL) -> WorkspaceState {
-        guard let data = try? Data(contentsOf: url), let state = try? JSONDecoder().decode(Self.self, from: data), state.version == 1 else {
+        guard url.isFileURL, let data = try? Data(contentsOf: url), let state = try? JSONDecoder().decode(Self.self, from: data), state.version == 1 else {
             return WorkspaceState()
         }
         return state

@@ -137,7 +137,7 @@ struct Phase3AnnotationStressTests {
         let fixture = try Phase3Repository(); defer { fixture.remove() }
         let r = fixture.repository, id = try await fixture.add("external", dna: "ACGTACGTACGT")
         let baseline = try await r.annotationSnapshot(recordID: id)
-        let other = try Repository(url: fixture.directory.appendingPathComponent("library.sqlite"))
+        let other = try Repository.legacyWriter(at: fixture.directory.appendingPathComponent("library.sqlite"))
         try await other.renameRecord(id: id, name: "external edit")
         let versions = try await r.versionIDs(recordID: id)
         await #expect(throws: (any Error).self) { try await r.commitAnnotations(baseline: baseline, features: [], name: "Stale") }

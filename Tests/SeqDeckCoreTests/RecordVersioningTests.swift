@@ -50,7 +50,8 @@ extension RepositoryTests {
             let imports = try before.query("SELECT * FROM imports ORDER BY id")
             let oldFeatures = schema == 2 ? try before.query("SELECT * FROM features ORDER BY record_id, ordinal") : []
             let oldMetadata = schema == 2 ? try before.query("SELECT * FROM record_metadata ORDER BY record_id") : []
-            let repo = try Repository(url: url)
+            before.close()
+            let repo = try Repository(url: url, upgrade: .approved(from: schema))
             let after = try SQLite(path: url.path)
             #expect(try versioningSQLRows(after.query("SELECT * FROM records ORDER BY id")) == versioningSQLRows(records))
             #expect(try versioningSQLRows(after.query("SELECT * FROM folders ORDER BY id")) == versioningSQLRows(folders))
@@ -89,8 +90,10 @@ extension RepositoryTests {
             #expect(try versioningSQLRows(backup.query("SELECT * FROM records ORDER BY id")) == versioningSQLRows(records))
             try RepositorySnapshots.validate(backup)
             try RepositorySnapshots.validate(after)
+            after.close()
+            await repo.closeForRelaunch()
             _ = try Repository(url: url)
-            #expect(try after.query("SELECT count(*) AS n FROM record_versions")[0].int("n") == records.count)
+            #expect(try SQLite(path: url.path, mode: .readOnly).query("SELECT count(*) AS n FROM record_versions")[0].int("n") == records.count)
         }
     }
 
@@ -140,7 +143,7 @@ extension RepositoryTests {
         let id = try await repo.importFASTA(urls: [file(">Synthetic record\nACGTACGT\n")], folderID: nil)[0]
         let old = try await repo.annotationSnapshot(recordID: id)
         // A rename changes no feature or DNA checksum, but invalidates the exact version baseline.
-        let other = try Repository(url: databaseURL)
+        let other = try Repository.legacyWriter(at: databaseURL)
         try await other.renameRecord(id: id, name: "External committed name", expectedCurrentVersionID: old.record.versionID)
         await #expect(throws: (any Error).self) {
             try await repo.renameRecord(id: id, name: "Stale name", expectedCurrentVersionID: old.record.versionID)
@@ -343,7 +346,7 @@ extension RepositoryTests {
             let backups = directory.appendingPathComponent("rollback-backups-\(invalidValidation)")
             enum InjectedFailure: Error { case afterFirstBaseline }
             #expect(throws: (any Error).self) {
-                try Migrations.apply(db, current: 2, target: 3, backupDirectory: backups, steps: [3: { connection in
+                try Migrations.apply(db, current: 2, target: 3, upgrade: .approved(from: 2), backupDirectory: backups, steps: [3: { connection in
                     if invalidValidation {
                         try RepositorySchema.migrateToV3(connection)
                         // Validation failure after actual complete backfill must roll back the whole upgrade.
@@ -377,7 +380,7 @@ extension RepositoryTests {
         try releasedV2(at: databaseURL)
         let db = try SQLite(path: databaseURL.path)
         let blocked = try file("blocked-versioning-backups", "Synthetic blocking file")
-        #expect(throws: (any Error).self) { try Repository(url: self.databaseURL, backupDirectory: blocked) }
+        #expect(throws: (any Error).self) { try Repository(url: self.databaseURL, backupDirectory: blocked, upgrade: .approved(from: 2)) }
         #expect(try db.query("PRAGMA user_version")[0].int("user_version") == 2)
         #expect(try db.query("SELECT name FROM sqlite_master WHERE name = 'record_versions'").isEmpty)
         #expect(try db.query("SELECT count(*) AS n FROM records")[0].int("n") == 2)

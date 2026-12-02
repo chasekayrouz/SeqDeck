@@ -266,6 +266,7 @@ enum SnapGeneFixture {
         #expect(try await repo.record(id: ids[1]).summary.name == "textdna")
 
         // Strict reopen validation accepts the stored rawLocation text and checksums.
+        await repo.closeForRelaunch()
         let reopened = try repository()
         let loaded = try await reopened.record(id: ids[0])
         #expect(loaded.features == record.features)

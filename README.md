@@ -3,12 +3,13 @@
 [![SeqDeck in light mode with a circular plasmid map, a translated sequence, a virtual gel, a read alignment and a linear feature map.](docs/images/SeqDeck-showcase.png)](https://github.com/chasekayrouz/SeqDeck)
 
 SeqDeck is a native macOS app for keeping, viewing and editing DNA sequences on your own
-Mac. Your sequences live in a local library. There is no account and no server, and the app
-contains no networking code.
+Mac. Your sequences live in a local library. There is no account, no server and no
+telemetry. SeqDeck uses the network only to check for a newer version, as described under
+[Privacy](#privacy).
 
-> **Early release.** SeqDeck 0.7.1 is an early public release and is still being developed.
-> Read the [limitations](docs/user-guide.md#limitations) before you trust it with sequences
-> you can't replace, and keep independent copies of anything important.
+> **Early release.** This README describes SeqDeck 0.8.0, an early version that is still
+> being developed. Read the [limitations](docs/user-guide.md#limitations) before you trust
+> it with sequences you can't replace, and keep independent copies of anything important.
 
 ## Features
 
@@ -50,7 +51,7 @@ Released downloads are published on the
 [Releases](https://github.com/chasekayrouz/SeqDeck/releases) page. If no release is listed
 there yet, build SeqDeck from source as described below.
 
-1. Download the disk image of the release, named like `SeqDeck-0.7.1-macOS-arm64.dmg`.
+1. Download the disk image of the release, named like `SeqDeck-0.8.0-macOS-arm64.dmg`.
 2. Optionally, check the download. Run `shasum -a 256` on the file in Terminal and compare
    the result with the checksum published with the release.
 3. Open the disk image and drag SeqDeck to Applications. Then open SeqDeck from
@@ -63,7 +64,8 @@ from source is signed only for your own Mac. The user guide covers
 ## Your library
 
 - Your library is in `~/Library/Application Support/SeqDeck/`. The folder holds an SQLite
-  database and a `Backups` folder.
+  database, a `Backups` folder and `repository.lock`. SeqDeck holds a lock on that file
+  while it runs. The file stays behind after SeqDeck quits. Leave it where it is.
 - An import stores the original file unchanged alongside the parsed record.
 - Deleting a sequence moves it to SeqDeck's Trash, where it keeps its folder and can be
   restored. SeqDeck has no command to empty the Trash or permanently delete a record.
@@ -79,18 +81,29 @@ See [your library](docs/user-guide.md#your-library) and
 1. Quit every copy of SeqDeck.
 2. Replace SeqDeck in Applications with the new version, then open it.
 
-The first launch of a newer version may upgrade your library. Before it does, SeqDeck saves
-a pre-migration backup in the library's `Backups` folder. Upgrades are one-way: an older
-version refuses to open a library that a newer version has upgraded. See
+A downloaded copy of SeqDeck tells you when a newer version is out, and
+**SeqDeck ▸ Check for Updates…** checks from an open library window. SeqDeck never downloads or installs an
+update itself.
+
+If a newer version uses a newer library format, its first launch asks before it upgrades
+your library. Only after you choose **Upgrade Library** does it save a pre-migration backup
+in the library's `Backups` folder and then upgrade. Versions of SeqDeck made for an older
+library format can’t open the upgraded library. See
 [updating](docs/user-guide.md#updating).
 
 ## Limitations
 
 The [user guide](docs/user-guide.md#limitations) has the full list. In short:
 
-- **Run one copy at a time.** SeqDeck does not lock the library against a second running
-  copy. Quit older versions before opening a newer one: an older copy still running could
-  write to a library that the newer version has upgraded and leave it unopenable.
+- **Run one copy at a time.** SeqDeck 0.8.0 and later hold a lock file beside the library
+  while they run and refuse a second copy of 0.8.0 or later. Each time SeqDeck opens a
+  library it also checks for conflicting SQLite locks at that moment. Versions before
+  0.8.0 ignore the lock file, and an older copy started while a newer one upgrades the
+  library, or started after a newer one that uses the same library format, is not stopped.
+  So quit older versions before opening a newer one, and don't start an older one while a
+  newer one runs: an older copy that writes to a library a newer version has upgraded could
+  leave it unopenable. The lock doesn't cover hard-linked database files, a lock file that
+  was deleted or replaced, or network volumes.
 - **Keep independent copies.** SeqDeck's backups are not encrypted. Unless you choose another
   place with Back Up Repository…, they go to the `Backups` folder inside the library folder,
   on the same disk. Automated tests cover failure and rollback paths on temporary
@@ -112,8 +125,26 @@ The [user guide](docs/user-guide.md#limitations) has the full list. In short:
 
 ## Privacy
 
-SeqDeck contains no networking code: no accounts, telemetry or update checks. It reads a
-sequence file only when you import it, open it or drop it on the app.
+SeqDeck has no account, no server and no telemetry. It reads a sequence file only when you
+import it, open it or drop it on the app.
+
+- **What it asks.** SeqDeck checks for a newer version by requesting
+  `https://github.com/chasekayrouz/SeqDeck/releases/latest/download/appcast.xml` over HTTPS.
+  If GitHub redirects the request, SeqDeck follows only HTTPS redirects to `github.com`
+  or `release-assets.githubusercontent.com`.
+- **What it sends.** The app's name and version (`User-Agent: SeqDeck/<version>`) and a few
+  standard request headers. No cookies, no stored credentials, and nothing about your
+  library or your sequences. As with any connection, GitHub sees your Mac's IP address.
+- **How often.** A copy downloaded from Releases checks automatically at most once a day. The first time,
+  it shows a note and checks by itself only after you choose **OK** or
+  **Open Settings…**. Turn the check off with **Check for updates automatically** in
+  Settings ▸ General.
+- **Other copies.** A copy built from source, or one given its own library with
+  `SEQDECK_DATABASE_PATH`, checks only when you choose **SeqDeck ▸ Check for Updates…**.
+
+When a newer version exists, SeqDeck shows a note. **Download…** opens the release page in
+your browser, where you can download the disk image to install the update yourself. The
+[user guide](docs/user-guide.md#update-checks-and-privacy) has the details.
 
 ## Build from source
 
@@ -144,9 +175,9 @@ SeqDeck chooses its library from the app's bundle identifier:
   identity and library.
 - **A bundle named `SeqDeck.app`**, for example `./scripts/build-app.sh dist/SeqDeck.app`,
   has the same identity as the download (`com.chasekayrouz.seqdeck`). It opens your real
-  library in `~/Library/Application Support/SeqDeck/` and may upgrade it: a build with a
-  newer library format upgrades the library at launch, and older versions can then no
-  longer open it. Back up first.
+  library in `~/Library/Application Support/SeqDeck/` and counts as a second copy of the
+  app. If it uses a newer library format, it asks before upgrading. Versions made for an
+  older library format can’t open the upgraded library. Back up first.
 - **`swift run`, a bare executable, or a bundle with any other identifier** refuses to
   start unless `SEQDECK_DATABASE_PATH` names a library for it.
 
@@ -165,6 +196,12 @@ SeqDeck refuses to start if this path leads into the library folder of the other
 for example the development app pointed into `~/Library/Application Support/SeqDeck/`, or
 if it can't tell where the path leads.
 
+While it runs, every build holds a lock file beside its library file. The lock file is named
+after the library file with `.lock` in place of its extension (`repository.lock` for
+`repository.sqlite`), so a library file whose own name ends in `.lock` is refused. A build
+you make yourself checks for updates only when you choose **Check for Updates…** in the app
+menu: automatic checks need the publisher's Developer ID signature.
+
 ## Documentation
 
 - [User guide](docs/user-guide.md): installing, the library, editing, backups,
@@ -175,6 +212,7 @@ if it can't tell where the path leads.
 - Design decisions on feature locations:
   [why locations are kept exactly as written](docs/adr/0001-feature-location-expressions.md) and
   [how features follow DNA edits](docs/adr/0002-feature-coordinates-under-dna-edits.md).
+- [How SeqDeck guards a library and asks before upgrading it](docs/adr/0003-library-ownership-and-upgrade-consent.md).
 - [Test fixtures](Fixtures/README.md) and where they come from.
 - [Third-party software and data](docs/third-party.md).
 

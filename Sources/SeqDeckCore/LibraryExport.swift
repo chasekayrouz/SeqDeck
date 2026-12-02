@@ -58,6 +58,7 @@ public enum LibraryExport {
     /// With `expected` (the manifest an export just returned), a manifest rewritten
     /// since, such as one listing fewer records, is a problem rather than a pass.
     public static func verify(_ directory: URL, expecting expected: LibraryExportManifest? = nil) throws -> [String] {
+        guard directory.isFileURL else { throw SeqDeckError.message("Choose a folder on this Mac.") }
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         func contained(_ path: String) throws -> URL {

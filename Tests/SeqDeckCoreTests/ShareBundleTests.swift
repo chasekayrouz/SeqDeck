@@ -171,7 +171,7 @@ extension RepositoryTests {
             let hash = try RepositorySnapshots.fileSHA256(url)
             if url == backup {
                 let preview = try? await b.previewBackup(at: url)
-                let backupWriter = try Repository(url: url)
+                let backupWriter = try Repository.legacyWriter(at: url)
                 try await backupWriter.renameRecord(id: id, name: "Changed in WAL")
                 #expect(try RepositorySnapshots.fileSHA256(url) == hash)
                 #expect(preview == nil)
@@ -609,7 +609,7 @@ extension RepositoryTests {
             // The backup's history is reproduced from its private upgrade: compare with a direct upgrade.
             let upgraded = directory.appendingPathComponent("upgraded-v\(schema).sqlite")
             try FileManager.default.copyItem(at: backup, to: upgraded)
-            let reference = try Repository(url: upgraded)
+            let reference = try Repository(url: upgraded, upgrade: .approved(from: schema))
             for (sourceID, copyID) in zip(chosen, restored) {
                 let copy = try await repo.record(id: copyID)
                 let original = try await reference.record(id: sourceID)

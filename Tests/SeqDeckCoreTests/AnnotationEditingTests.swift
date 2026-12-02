@@ -59,6 +59,7 @@ struct AnnotationEditingTests {
         #expect(try await r.record(id:id).features == before.features)
         try await r.undoAnnotation(recordID:id,redo:true)
         #expect(try await r.record(id:id).features == created.features)
+        await r.closeForRelaunch()
         let reopened=try Repository(url:dir.appendingPathComponent("library.sqlite"))
         let after=try await reopened.record(id:id)
         #expect(after.features == created.features);#expect(after.bases == before.bases);#expect(after.sha256 == before.sha256)
@@ -101,7 +102,7 @@ struct AnnotationEditingTests {
         _ = try await r.restore(from:backup)
         #expect(try await r.annotationUndoState(recordID:id).undo == nil)
         do {_ = try await r.saveAnnotation(baseline:pending,featureID:nil,edit:AnnotationEdit(type:"gene",label:"bad",locationText:"60..90"));Issue.record("Restored baseline accepted")}catch{}
-        let external=try Repository(url:dir.appendingPathComponent("library.sqlite"))
+        let external=try Repository.legacyWriter(at:dir.appendingPathComponent("library.sqlite"))
         let stale=try await r.annotationSnapshot(recordID:id)
         _ = try await external.saveAnnotation(baseline:external.annotationSnapshot(recordID:id),featureID:nil,edit:AnnotationEdit(type:"gene",label:"external",locationText:"100..120"))
         do {_ = try await r.saveAnnotation(baseline:stale,featureID:nil,edit:AnnotationEdit(type:"gene",label:"bad",locationText:"60..90"));Issue.record("External changes overwritten")}catch{}

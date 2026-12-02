@@ -313,7 +313,7 @@ extension RepositoryTests {
         #expect(try await repo.contentUndoState(recordID: id).redo == nil)
         // External writes, Trash and restore discard the history without writing.
         let versions = try await repo.versionIDs(recordID: id).count
-        let other = try Repository(url: databaseURL)
+        let other = try Repository.legacyWriter(at: databaseURL)
         try await other.renameRecord(id: id, name: "External rename")
         await #expect(throws: (any Error).self) { try await repo.undoContent(recordID: id) }
         #expect(try await repo.versionIDs(recordID: id).count == versions + 1)

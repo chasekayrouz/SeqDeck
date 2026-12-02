@@ -65,6 +65,7 @@ extension RepositoryTests {
         let ids = try await repo.importFASTA(urls: [source], folderID: nested)
         let imported = Date()
         #expect(ids.count == 25_000)
+        await repo.closeForRelaunch()
         let reopened = try Repository(url: databaseURL)
         let opened = Date()
         #expect(try await reopened.records(search: "plasmid-24999").count == 1)

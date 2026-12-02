@@ -23,6 +23,13 @@ struct ComparisonTests {
             }
         }
     }
+    @Test func inputReadersRejectNonFileURLs() throws {
+        // An inline URL exercises the readers without making a network request.
+        let url = try #require(URL(string: "data:text/plain,%3Etest%0AACGT"))
+        #expect { try ParsedImportFile.read(url) } throws: { $0.localizedDescription == "Choose a file on this Mac." }
+        #expect { try ComparisonInput.load(urls: [url]) } throws: { $0.localizedDescription == "Choose a file on this Mac." }
+    }
+
     @Test func identicalAndSubstitution() throws {
         let same=try run(dna); accounting(same); #expect(same.completeExactAgreement)
         var q=Array(dna);q[30] = q[30] == "A" ? "C":"A"

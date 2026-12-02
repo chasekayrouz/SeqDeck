@@ -121,9 +121,10 @@ extension RepositoryTests {
             try await repo.commitDNAOperation(.setOrigin(base: 2), recordID: linear, expectedCurrentVersionID: repo.record(id: linear).versionID)
         }
         #expect(try await repo.versionIDs(recordID: linear).count == 1)
-        _ = try Repository(url: databaseURL)
+        await repo.closeForRelaunch()
+        let reopened = try Repository(url: databaseURL)
         try validateLibrary()
-        #expect(try await repo.integrityCheck() == "ok")
+        #expect(try await reopened.integrityCheck() == "ok")
     }
 
     @Test func dnaEditCommitUndoRoundTripPreservesTheOriginalImport() async throws {
@@ -165,9 +166,10 @@ extension RepositoryTests {
             try await repo.commitDNAOperation(.edit(EditScript([.replace(start: 0, end: 2, bases: "XY")])), recordID: id, expectedCurrentVersionID: head)
         }
         #expect(try await repo.versionIDs(recordID: id).count == 4)
-        _ = try Repository(url: databaseURL)
+        await repo.closeForRelaunch()
+        let reopened = try Repository(url: databaseURL)
         try validateLibrary()
-        #expect(try await repo.integrityCheck() == "ok")
+        #expect(try await reopened.integrityCheck() == "ok")
     }
 
     @Test func blockedFeaturesMustBeRemovedExplicitlyAndUndoRestoresThem() async throws {
@@ -355,7 +357,6 @@ extension RepositoryTests {
         let json = try operationJSON(SQLite(path: databaseURL.path), acceptedID)
         #expect(json.hasPrefix(#"{"accepted":{"#) && json.contains(#""format":1"#) && json.contains(#""kind":"accept_changes""#))
         try validateLibrary()
-        _ = try Repository(url: databaseURL)
 
         // The automatic rerun: everything accepted is resolved; only the alternative not chosen remains.
         let rerun = try review.rerun(against: ComparisonInput(record: try await repo.record(id: id)))
@@ -375,6 +376,8 @@ extension RepositoryTests {
         #expect(try await content(repo, id) == accepted.content)
         try validateLibrary()
         #expect(try await repo.integrityCheck() == "ok")
+        await repo.closeForRelaunch()
+        _ = try Repository(url: databaseURL)
     }
 
     @Test func acceptedChangesAreCheckedAtCommitAndInHistory() async throws {

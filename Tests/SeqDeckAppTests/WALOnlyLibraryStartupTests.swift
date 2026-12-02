@@ -22,6 +22,7 @@ import SeqDeckCore
         try Data().write(to: library.appendingPathComponent("repository.initialized"))
         let session = LibrarySession(databaseURL: library.appendingPathComponent("repository.sqlite"))
         await session.open()
+        await session.continueOpening(.approved(from: 2))
         #expect(session.recoveryError == nil, "\(session.recoveryError ?? "")")
         let repository = try #require(session.repository)
         let live = try await repository.records(trash: false), trash = try await repository.records(trash: true)

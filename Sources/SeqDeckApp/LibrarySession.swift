@@ -15,6 +15,9 @@ import SeqDeckCore
 
     enum OpenState: Sendable {
         case loading
+        case awaitingUpgrade(from: Int, to: Int)
+        case inUse(String)
+        case libraryChanged
         case ready(Repository)
         case failed(String)
     }
@@ -24,7 +27,8 @@ import SeqDeckCore
     let appearanceDefaults: UserDefaults
     private(set) var openState: OpenState = .loading
     private(set) var openTask: Task<Void, Never>?
-    private let openRepository: @Sendable (URL) async throws -> Repository
+    private let lock: LibraryLock.Held?
+    private let openRepository: @Sendable (URL, LibraryUpgrade) async throws -> Repository
     var repository: Repository? {
         if case .ready(let repository) = openState { return repository }
         return nil
@@ -33,8 +37,9 @@ import SeqDeckCore
         if case .failed(let message) = openState { return message }
         return nil
     }
+    nonisolated static let inUseMessage = "Another program, possibly an older copy of SeqDeck, has this library open. Quit that program and choose Try Again."
     var workspaceURL: URL { databaseURL.deletingPathExtension().appendingPathExtension("workspace.json") }
-    var markerURL: URL { databaseURL.deletingPathExtension().appendingPathExtension("initialized") }
+    var markerURL: URL { LibraryLocation.markerURL(for: databaseURL) }
     var directory: URL { databaseURL.deletingLastPathComponent() }
     var backupDirectory: URL { directory.appendingPathComponent("Backups") }
     var lastBackup: BackupFile?
@@ -57,9 +62,10 @@ import SeqDeckCore
 
     /// The location is resolved before any session exists (`SeqDeckLauncher`), so a refused
     /// launch never creates a session, its defaults suites or its files.
-    init(location: LibraryLocation,
-         openRepository: @escaping @Sendable (URL) async throws -> Repository = { try Repository(url: $0) }) {
-        self.openRepository = openRepository
+    init(location: LibraryLocation, lock: LibraryLock.Held?,
+         openRepository: (@Sendable (URL, LibraryUpgrade) async throws -> Repository)? = nil) {
+        self.lock = lock
+        self.openRepository = openRepository ?? { try Repository(url: $0, upgrade: $1, lock: lock) }
         databaseURL = location.databaseURL
         preferences = location.preferences.librarySuite.map { UserDefaults(suiteName: $0)! } ?? .standard
         appearanceDefaults = location.preferences.appearanceSuite.map { UserDefaults(suiteName: $0)! } ?? .standard
@@ -69,26 +75,46 @@ import SeqDeckCore
 
     /// A library named by path, with its own defaults suites. There is no default library.
     convenience init(databaseURL: URL,
-                     openRepository: @escaping @Sendable (URL) async throws -> Repository = { try Repository(url: $0) }) {
-        self.init(location: .explicit(databaseURL), openRepository: openRepository)
+                     openRepository: @escaping @Sendable (URL, LibraryUpgrade) async throws -> Repository = { try Repository(url: $0, upgrade: $1) }) {
+        self.init(location: .explicit(databaseURL), lock: nil, openRepository: openRepository)
     }
 
-    func open() async {
+    func open() async { await open(upgrade: .refuse) }
+
+    /// The button supplies the format it displayed. A delayed press from an
+    /// old window or from Try Again cannot approve a different decision.
+    func continueOpening(_ approval: LibraryUpgrade) async {
+        switch (openState, approval) {
+        case let (.awaitingUpgrade(from, _), .approved(shown)) where from == shown: break
+        case (.inUse, .refuse), (.libraryChanged, .refuse): break
+        default: return
+        }
+        guard !terminating else { return }
+        finishOpening(.loading)
+        await open(upgrade: approval)
+        if repository != nil {
+            for model in workspaces { await model.start() }
+        }
+    }
+
+    private func open(upgrade: LibraryUpgrade) async {
         guard case .loading = openState, !terminating else { return }
         if let openTask {
             await openTask.value
             return
         }
         let url = databaseURL
-        // A WAL or SHM sidecar without its database is an existing library too; creating a
-        // database would make SQLite delete that WAL.
-        let evidence = [markerURL, workspaceURL, backupDirectory] + ["-wal", "-shm"].map { URL(fileURLWithPath: url.path + $0) }
+        // A SQLite sidecar without its database is evidence of an existing library.
+        let evidence = [markerURL, workspaceURL, backupDirectory] + ["-wal", "-shm", "-journal"].map { URL(fileURLWithPath: url.path + $0) }
+        let lock = lock
         let marker = markerURL
         let opener = openRepository
         // The session owns the open even if the initiating scene disappears.
         let task = Task {
             let state = await Task.detached(priority: .userInitiated) {
                 do {
+                    try lock?.require(for: url)
+                    guard LibraryLocation.markerRefusal(for: url) == nil else { throw LibraryOpenError.libraryChanged }
                     let files = FileManager.default
                     // A zero-length database file is as good as missing (measured where a link leads).
                     let size = ((try? files.attributesOfItem(atPath: url.resolvingSymlinksInPath().path))?[.size] as? NSNumber)?.intValue ?? 0
@@ -96,11 +122,24 @@ import SeqDeckCore
                        evidence.contains(where: { files.fileExists(atPath: $0.path) }) {
                         throw SeqDeckError.message("The repository file is missing at \(url.path). Choose a SeqDeck backup to restore it.")
                     }
-                    let repository = try await opener(url)
-                    try? Data().write(to: marker, options: .atomic)
+                    let repository = try await opener(url, upgrade)
+                    try? Data().write(to: marker, options: .withoutOverwriting)
                     return OpenState.ready(repository)
+                } catch let failure as LibraryOpenError {
+                    switch failure {
+                    case .upgradeRequired(let from, let to): return OpenState.awaitingUpgrade(from: from, to: to)
+                    case .libraryChanged: return OpenState.libraryChanged
+                    case .inUse: return OpenState.inUse(Self.inUseMessage)
+                    case .inUseAfterUpgrade, .recoveryInUse: return OpenState.inUse(failure.localizedDescription)
+                    }
                 } catch {
-                    return OpenState.failed(error.localizedDescription)
+                    // Even a damaged main file or an orphaned -shm can belong to a
+                    // live process. All of this session's SQLite handles have closed.
+                    let message = error.localizedDescription
+                    do { try Repository.requireUnopenedFilesIdle(at: url) }
+                    catch LibraryOpenError.inUse { return OpenState.inUse(Self.inUseMessage) }
+                    catch { /* Keep the original diagnostic for an unreadable file. */ }
+                    return OpenState.failed(message)
                 }
             }.value
             finishOpening(state)
@@ -111,16 +150,29 @@ import SeqDeckCore
     }
 
     func recoverUnopened(from backup: URL) async throws -> URL? {
+        guard case .failed = openState else { throw SeqDeckError.message("Recovery requires an unopened, damaged library.") }
         let url = databaseURL
+        let lock = lock
         let marker = markerURL
         do {
             let (repository, evidence) = try await Task.detached(priority: .userInitiated) {
-                let result = try Repository.recoverUnopened(at: url, from: backup)
-                try? Data().write(to: marker, options: .atomic)
+                guard LibraryLocation.markerRefusal(for: url) == nil else { throw LibraryOpenError.libraryChanged }
+                let result = try Repository.recoverUnopened(at: url, from: backup, lock: lock)
+                try? Data().write(to: marker, options: .withoutOverwriting)
                 return result
             }.value
             finishOpening(.ready(repository))
             return evidence
+        } catch LibraryOpenError.libraryChanged {
+            finishOpening(.libraryChanged)
+            throw LibraryOpenError.libraryChanged
+        } catch LibraryOpenError.recoveryInUse(let staging, let installed) {
+            let failure = LibraryOpenError.recoveryInUse(staging: staging, backupInstalled: installed)
+            finishOpening(.inUse(failure.localizedDescription))
+            throw failure
+        } catch LibraryOpenError.inUse {
+            finishOpening(.inUse(Self.inUseMessage))
+            throw LibraryOpenError.inUse
         } catch {
             finishOpening(.failed(error.localizedDescription))
             throw error

@@ -19,7 +19,7 @@ extension RepositoryTests {
 
         let clock = ContinuousClock()
         let start = clock.now
-        let repo = try Repository(url: liveURL)
+        let repo = try Repository(url: liveURL, upgrade: .approved(from: 3))
         let migration = start.duration(to: clock.now)
 
         let backupStart = clock.now

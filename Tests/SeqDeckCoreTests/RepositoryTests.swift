@@ -37,6 +37,7 @@ import CSQLite
         let source = try file(">pAlpha full header\nacgtn\n>pBeta\nCCGG\n")
         let ids = try await repo.importFASTA(urls: [source], folderID: folder)
         #expect(ids.count == 2)
+        await repo.closeForRelaunch()
         let reopened = try Repository(url: databaseURL)
         let folders = try await reopened.folders()
         #expect(folders.first { $0.id == folder }?.parentID == parent)
@@ -104,9 +105,11 @@ import CSQLite
         try db.execute("PRAGMA user_version = 999")
         try db.execute("CREATE TABLE sentinel (value TEXT)")
         try db.execute("INSERT INTO sentinel VALUES ('preserved')")
+        db.close()
         #expect(throws: (any Error).self) { try Repository(url: self.databaseURL) }
-        #expect(try db.query("SELECT value FROM sentinel").first?.string("value") == "preserved")
-        #expect(try db.query("PRAGMA user_version").first?.int("user_version") == 999)
+        let reader = try SQLite(path: databaseURL.path, mode: .readOnly)
+        #expect(try reader.query("SELECT value FROM sentinel").first?.string("value") == "preserved")
+        #expect(try reader.query("PRAGMA user_version").first?.int("user_version") == 999)
     }
 
     @Test func testCorruptedPayloadIsDetectedAndNeverOverwritten() async throws {
@@ -144,4 +147,15 @@ import CSQLite
             print("Global search [\(query)], \(count) hits: median \(durations.sorted()[3]) ms, max \(durations.max()!) ms")
         }
     }
+}
+
+extension Repository {
+    /// Simulate a pre-locking external writer on a disposable, already initialized
+    /// library. The public initializer must refuse a second live connection.
+    static func legacyWriter(at url: URL) throws -> Repository {
+        try Repository(connection: SQLite(path: url.path, mode: .session), url: url,
+                       backupDirectory: url.deletingLastPathComponent().appendingPathComponent("Backups"))
+    }
+
+    func closeForRelaunch() { db.close() }
 }

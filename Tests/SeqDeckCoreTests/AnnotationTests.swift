@@ -19,7 +19,7 @@ extension RepositoryTests {
         let old = directory.appendingPathComponent("v1.sqlite")
         try releasedV1(at: old)
         let bytes = try Data(contentsOf: old)
-        let repo = try Repository(url: databaseURL)
+        let repo = try Repository(url: databaseURL, upgrade: .approved(from: 1))
         let id = "22222222-2222-4222-8222-222222222222"
         let record = try await repo.record(id: id)
         #expect(record.bases == "ACGTN" && record.features.isEmpty && record.metadata == nil && record.topology == .unknown)
@@ -49,7 +49,7 @@ extension RepositoryTests {
         try releasedV1(at: databaseURL)
         let db = try SQLite(path: databaseURL.path)
         #expect(throws: (any Error).self) {
-            try Migrations.apply(db, current: 1, target: 2, backupDirectory: self.directory.appendingPathComponent("Backups"), steps: [2: { connection in
+            try Migrations.apply(db, current: 1, target: 2, upgrade: .approved(from: 1), backupDirectory: self.directory.appendingPathComponent("Backups"), steps: [2: { connection in
                 try RepositorySchema.migrateToV2(connection)
                 try connection.execute("UPDATE records SET bases = 'AAAAA'")
             }])
@@ -57,9 +57,10 @@ extension RepositoryTests {
         #expect(try db.query("PRAGMA user_version")[0].int("user_version") == 1)
         #expect(try db.query("SELECT bases FROM records")[0].string("bases") == "ACGTN")
         try RepositorySnapshots.validate(db)
+        db.close()
         let blocked = try file("blocked", "not a directory")
-        #expect(throws: (any Error).self) { try Repository(url: self.databaseURL, backupDirectory: blocked) }
-        #expect(try db.query("PRAGMA user_version")[0].int("user_version") == 1)
+        #expect(throws: (any Error).self) { try Repository(url: self.databaseURL, backupDirectory: blocked, upgrade: .approved(from: 1)) }
+        #expect(try SQLite(path: databaseURL.path, mode: .readOnly).query("PRAGMA user_version")[0].int("user_version") == 1)
     }
 
     @Test func genbankSemanticFidelityPersistenceAndLifecycle() async throws {
@@ -88,6 +89,7 @@ extension RepositoryTests {
         #expect(try await repo.records(folderID: folder, search: "kanR").map(\.id) == [ids[0]])
         #expect(try await repo.records(search: "kanR", rootOnly: true).isEmpty)
         _ = try await repo.restore(from: backup)
+        await repo.closeForRelaunch()
         let reopened = try Repository(url: databaseURL)
         #expect(try await reopened.record(id: ids[0]).features == record.features)
         #expect(try await reopened.record(id: ids[0]).metadata == record.metadata)

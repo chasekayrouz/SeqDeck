@@ -3,10 +3,8 @@ import Testing
 @testable import SeqDeckCore
 
 extension RepositoryTests {
-    /// The real pre-v3 WAL-only library (main, `-wal` and `-shm` all present) is read by the
-    /// read-only probe without its read-write fallback, and its main file and WAL are still
-    /// byte-identical when the first migration step starts, by which time the pre-migration
-    /// backup is published.
+    /// A WAL-only library is still byte-identical when the first migration step
+    /// starts on the gate connection, with its pre-migration backup already published.
     @Test(.enabled(if: realPreV3Fixture != nil, "Set SEQDECK_WAL_FIXTURE to a library written by the real pre-v3 build"))
     func realPreV3BuildWALOnlyLibraryIsUnchangedUntilItsBackupExists() throws {
         let source = try #require(Self.realPreV3Fixture)
@@ -16,16 +14,21 @@ extension RepositoryTests {
             try FileManager.default.copyItem(atPath: source + "/" + name, toPath: library.path + "/" + name)
         }
         let url = library.appendingPathComponent("repository.sqlite")
-        func checksum(_ suffix: String) throws -> String { try RepositorySnapshots.fileSHA256(URL(fileURLWithPath: url.path + suffix)) }
-        let original = (try checksum(""), try checksum("-wal"))
-        do {
-            let probe = try SQLite.probe(path: url.path)
-            #expect(try pragma(probe, "user_version") == 2)
-            #expect(try pragma(probe, "query_only") == 0, "the read-only connection, not the read-write fallback")
+        // Read checksums in a separate process. Closing another descriptor on the
+        // main database in this process would drop SQLite's POSIX locks.
+        func checksum(_ suffix: String) throws -> String {
+            let process = Process(), output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+            process.arguments = ["-a", "256", url.path + suffix]
+            process.standardOutput = output
+            try process.run()
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0)
+            return String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         }
-        #expect(try (checksum(""), checksum("-wal")) == original, "the probe changed nothing")
-        // Repository.init's own sequence, with the first step observing the files.
-        let connection = try SQLite(path: url.path, mode: .snapshot)
+        let original = (try checksum(""), try checksum("-wal"))
+        let connection = try SQLite.exclusiveGate(at: url)
+        #expect(try pragma(connection, "user_version") == 2)
         let backups = library.appendingPathComponent("Backups", isDirectory: true)
         var observed: (main: String, wal: String, backups: [String])?
         var steps = RepositorySchema.migrations
@@ -34,7 +37,7 @@ extension RepositoryTests {
             observed = (try checksum(""), try checksum("-wal"), try FileManager.default.contentsOfDirectory(atPath: backups.path))
             try first(db)
         }
-        try Migrations.apply(connection, current: pragma(connection, "user_version"), target: Repository.schemaVersion,
+        try Migrations.apply(connection, current: pragma(connection, "user_version"), target: Repository.schemaVersion, upgrade: .approved(from: 2),
                              backupDirectory: backups, steps: steps)
         let seen = try #require(observed)
         #expect(seen.main == original.0 && seen.wal == original.1, "no write before the first migration step")

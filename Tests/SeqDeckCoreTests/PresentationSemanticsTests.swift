@@ -200,7 +200,7 @@ extension RepositoryTests {
 
     @Test func migratedRecordsReportImportTimeAsModified() async throws {
         try releasedV1(at: databaseURL)
-        let repo = try Repository(url: databaseURL)
+        let repo = try Repository(url: databaseURL, upgrade: .approved(from: 1))
         let summary = try #require(try await repo.records().first)
         #expect(summary.modifiedAt == summary.importedAt && summary.importedAt == "2026-01-01T00:00:00Z")
     }

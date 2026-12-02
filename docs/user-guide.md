@@ -1,8 +1,9 @@
 # SeqDeck user guide
 
 SeqDeck keeps your DNA sequences in a library on your Mac and lets you view, annotate,
-edit, analyse and export them. It has no account, no server and no network code. This
-guide describes SeqDeck 0.7.1.
+edit, analyse and export them. It has no account, no server and no telemetry. Its only
+network request is a check for a newer version; see
+[Update checks and privacy](#update-checks-and-privacy). This guide describes SeqDeck 0.8.0.
 
 Inside the app, **Help ▸ Keyboard Shortcuts** (⌥⌘/) lists every shortcut, and
 **Help ▸ SeqDeck Conventions** explains coordinates, calculations and file handling in
@@ -14,7 +15,7 @@ detail. SeqDeck's menus call the library the *repository*; they are the same thi
 You need a Mac with Apple silicon. SeqDeck declares macOS 14 or later, but it has been
 built and tested only on macOS 27. Older versions of macOS may work; nobody has checked.
 
-1. Download the disk image of a release, named like `SeqDeck-0.7.1-macOS-arm64.dmg`, from
+1. Download the disk image of a release, named like `SeqDeck-0.8.0-macOS-arm64.dmg`, from
    [Releases](https://github.com/chasekayrouz/SeqDeck/releases). If no release is listed
    there yet, build SeqDeck from source as the [README](../README.md) describes.
 2. Optional: if the release lists a SHA-256 checksum, compare it with the output of
@@ -23,23 +24,95 @@ built and tested only on macOS 27. Older versions of macOS may work; nobody has 
 4. Open SeqDeck from Applications. A release download is signed with a Developer ID and notarized by
    Apple; macOS may ask you to confirm opening an app downloaded from the internet.
 
-The first launch creates an empty library.
+The first launch creates an empty library. When its window opens, a downloaded copy shows
+a one-time note about update checks; see [Update checks and privacy](#update-checks-and-privacy).
 
 ## Updating
 
+A downloaded copy of SeqDeck tells you when a newer version is out (see
+[Update checks and privacy](#update-checks-and-privacy)). You can also choose
+**SeqDeck ▸ Check for Updates…** from an open library window, or look at
+[Releases](https://github.com/chasekayrouz/SeqDeck/releases). SeqDeck never downloads or
+installs an update itself. To update:
+
 1. Make a backup (**Repository ▸ Back Up to SeqDeck Backups**) and copy it to another
    disk. See [Backups and recovery](#backups-and-recovery).
-2. Quit SeqDeck (⌘Q). Make sure no other copy of SeqDeck is still running.
+2. Quit SeqDeck (⌘Q). Make sure no other copy of SeqDeck is still running, including an
+   older version.
 3. Replace SeqDeck in Applications with the new version, then open it.
 
-If the new version stores the library in a newer format, it first writes a complete
-pre-migration backup to the library's Backups folder (its name starts with
-`SeqDeck-pre-migration-`) and then upgrades the library. While it does this the window
-says "Opening SeqDeck Library"; a large library can take a while.
+A library has a *format*: the version of the structure SeqDeck stores it in. If the new
+version uses a newer format than your library, it asks before it changes anything. The
+window says "Upgrade this library for SeqDeck *version*?" and names the library's format
+and the new one.
 
-Upgrades are one-way. An older version refuses an upgraded library with "This repository
-was created by a newer SeqDeck" and changes nothing. Keep the pre-migration backup until
+- **Upgrade Library** first writes a complete pre-migration backup to the library's Backups
+  folder (its name starts with `SeqDeck-pre-migration-`) and then upgrades the library.
+  While it does this the window says "Opening SeqDeck Library"; a large library can take a
+  while.
+- **Quit** or ⌘Q quits SeqDeck without upgrading or making a backup. The next launch asks
+  again. Closing the last library window also requests Quit.
+
+SeqDeck 0.8.0 uses the same library format as 0.7.1 (format 4), so updating from 0.7.1
+doesn't ask.
+
+A version made for an older library format refuses the upgraded library with
+"This repository was created by a newer SeqDeck" and changes nothing. Keep the pre-migration backup until
 you are sure you won't need the older version.
+
+## Update checks and privacy
+
+SeqDeck has no account, no server and no telemetry. It reads a sequence file only when you
+import it, open it or drop it on the app. SeqDeck uses the network only to ask GitHub
+whether a newer version is available.
+
+**Which copies check by themselves.** Only a copy downloaded from
+[Releases](https://github.com/chasekayrouz/SeqDeck/releases) checks automatically: it is
+signed with the publisher's Developer ID and opens its usual library. A copy built from
+source, a development build, or a copy given its own library with `SEQDECK_DATABASE_PATH`
+checks only when you choose **SeqDeck ▸ Check for Updates…**, and its
+**Check for updates automatically** setting is dimmed. Versions before 0.8.0 never check.
+
+**When.** The first time a downloaded copy's library window opens, a note at the top of the
+window says: "SeqDeck now asks GitHub once a day whether a newer version is available. The
+request carries SeqDeck’s name and version. GitHub also sees your IP address. No library
+data is sent. You can turn this off in Settings." Automatic checks begin only after you choose
+**OK** or **Open Settings…**. If a check is due, it runs about ten seconds after you
+acknowledge the note or open the library window. SeqDeck waits at least 24 hours after the
+last attempt before checking automatically again, even across launches. You can check from
+the menu when the active library window can show the result. To turn off automatic checks, use
+**Check for updates automatically** in
+**SeqDeck ▸ Settings ▸ General**. It is on by default.
+
+**What is sent.** Each check starts with an HTTPS GET for
+`https://github.com/chasekayrouz/SeqDeck/releases/latest/download/appcast.xml`. Each
+redirect that SeqDeck follows sends another GET. It follows only HTTPS redirects to
+`github.com` or `release-assets.githubusercontent.com`. SeqDeck sets four headers on each request:
+`User-Agent: SeqDeck/<version>`, `Accept: application/xml`, `Accept-Language: *` and
+`Accept-Encoding: identity`. The system supplies ordinary connection headers. SeqDeck
+uses no cookies, stored credentials or URL cache. Nothing about your library or your sequences is sent. As with any connection,
+GitHub sees your Mac's IP address. The file names the newest release, its build number,
+the oldest macOS it runs on and its library format.
+
+A check gives up after 10 seconds. An automatic check that fails shows nothing and is not
+repeated until 24 hours later.
+
+**What you see.** If a newer version exists that runs on your version of macOS, a note
+says "SeqDeck *new version* is available. You have *your version*."
+
+- **Download…** opens the release page in your browser. Download the disk image and
+  install it as under [Updating](#updating).
+- **Skip This Version** stops automatic checks from showing that version again.
+  **Check for Updates…** still shows it.
+- **Later** hides the note until the next check.
+
+If the new version uses a newer library format, the note adds that the new version
+upgrades your library the first time it opens it, asks first and saves a backup, and that
+versions made for an older library format can’t open the upgraded library.
+
+The answer to a manual check appears in the active library window. It tells you when there is nothing new ("There’s no newer
+version of SeqDeck available for this Mac.") or when it failed ("SeqDeck couldn’t check
+for updates.").
 
 ## Uninstall
 
@@ -56,7 +129,7 @@ To remove your data as well:
    without the database, it opens in Recovery Mode instead of creating an empty library.
 3. Optional: run `defaults delete com.chasekayrouz.seqdeck` to remove SeqDeck's
    preferences (`~/Library/Preferences/com.chasekayrouz.seqdeck.plist`): display
-   settings, Favorites and the back-up-on-quit setting.
+   settings, Favorites, the back-up-on-quit setting and the update-check settings.
 
 ## Your library
 
@@ -72,12 +145,21 @@ hides `~/Library`; use **Workspace ▸ Show Repository in Finder**, or see the p
 | `Backups/` | Backups, pre-migration backups and safety copies (menus call it SeqDeck Backups) |
 | `repository.workspace.json` | Which windows and tabs were open; disposable |
 | `repository.initialized` | Marks that this library has been opened before |
+| `repository.lock` | The library lock; see below |
 
 Don't copy, move or replace these files while SeqDeck is running. A copy of a running
 library can be incomplete. To get a copy, make a backup.
 
-Favorites, display settings and the back-up-on-quit setting live in SeqDeck's
-preferences, not in the library. Backups and bundles don't include them.
+**The library lock.** Each copy of SeqDeck 0.8.0 or later locks `repository.lock` when it
+starts and keeps the lock until it quits. macOS holds the lock for the running copy and
+releases it when that copy ends, even if it crashes. A second copy that finds the lock
+taken shows "This library is already open." and quits. SeqDeck creates the file if it is
+missing and never deletes it. The text inside, the process ID and version of the copy that
+last took the lock, is only there to help you find that copy. Leave the file where it is:
+if it is deleted or replaced while SeqDeck runs, the lock no longer stops a second copy.
+
+Favorites, display settings, the back-up-on-quit setting and update-check settings live
+in SeqDeck's preferences, not in the library. Backups and bundles don't include them.
 
 ### Folders, Favorites, Scratchpad and Trash
 
@@ -325,22 +407,27 @@ existing file.
   bottom of the sidebar gets an orange dot when the last backup is over seven days old.
 - **Verify Latest Backup** and **Verify Backup…** check a private copy of a backup file:
   SQLite integrity, the schema and every record, as a restore would. The backup file is
-  never changed.
+  never changed. A backup from an earlier version is checked by upgrading that private
+  copy, so SeqDeck doesn't ask; the same is true of both restore commands below.
 - **Restore Repository from Backup…** replaces the whole library. SeqDeck first checks a
   private copy of the backup (upgrading it if it came from an earlier version), then saves
   a safety backup of the current library (`SeqDeck-before-restore-…`), then replaces the
   library through SQLite's backup API. If the replacement fails, SQLite rolls it back. A
-  backup from a newer version of SeqDeck is refused.
+  backup in a newer library format is refused.
 - **Restore Records from Backup…** copies chosen records out of a backup as new records,
   each with its complete history, without changing anything already in the library. It
   labels each record: missing from the library, identical, library has newer changes, or
   changed differently. Undo moves the restored records to Trash.
 
 **Recovery Mode.** If SeqDeck can't open the library at launch, it shows a Repository
-Recovery screen with the reason, **Restore from Backup…** and **Quit SeqDeck**. Restoring
-from there first copies the damaged library files into a `SeqDeck-damaged-…` folder
-inside Backups; if they can't be copied safely, it stops. SeqDeck never replaces a library
-it can't open with an empty one.
+Recovery screen with the reason, **Restore from Backup…** and **Quit SeqDeck**. If another
+program is using the library files, SeqDeck shows "Another program is using this library."
+instead (see [Troubleshooting](#troubleshooting)). Restoring from Recovery Mode first
+copies the damaged library files into a `SeqDeck-damaged-…` folder inside Backups; if they
+can't be copied safely, it stops. It checks for conflicting SQLite locks again just
+before it moves the files and stops if it finds one. If it can't finish safely, it keeps its
+working files in a hidden folder named `.seqdeck-recovery-…` in the library folder and
+tells you where. SeqDeck never replaces a library it can't open with an empty one.
 
 **Backups accumulate.** SeqDeck never deletes a backup. Each one is a full copy of the
 library, original files included, so the Backups folder grows; remove old backups yourself
@@ -352,20 +439,34 @@ finished backup files, not the live library, to another disk regularly.
 
 ## Limitations
 
-- **One copy at a time.** SeqDeck doesn't lock the library against a second running copy.
-  Run one SeqDeck at a time, and quit older versions before you open a newer one. A newer
-  version upgrades the library; an older copy still running could then write to it, leave
-  it unopenable, and those writes would be missing from the pre-migration backup. A copy
-  built from source and named `SeqDeck.app` uses the same library and counts as a copy.
-- **Upgrades are one-way.** SeqDeck saves a pre-migration backup before upgrading the
-  library. Older versions refuse an upgraded library.
+- **One copy at a time.** Run one SeqDeck at a time, and quit older versions before you
+  open a newer one. If an older copy writes to a library that a newer version has
+  upgraded, it can leave the library unopenable, and those writes are missing from the
+  pre-migration backup. A copy built from source and named `SeqDeck.app` uses the same
+  library and counts as a copy. SeqDeck 0.8.0 and later guard the library in two ways:
+  the [library lock](#where-it-lives) stops a second copy of 0.8.0 or later, and each time
+  SeqDeck opens a library it checks for conflicting SQLite locks at that moment.
+  These guards have limits:
+  - Versions before 0.8.0 ignore the lock file. An older copy started while a newer one
+    is upgrading the library is not stopped, and neither is an older copy that uses the
+    same library format and is started after a newer one.
+  - A program that has the library file open but holds none of SQLite's locks on it passes
+    the check.
+  - The lock doesn't protect a database file with hard links under other names, a lock
+    file that was deleted or replaced, or a library on a network volume.
+  - The guards were tested on local disks. Running an older SeqDeck alongside 0.8.0
+    has not been tested.
+- **Upgrades are one-way.** SeqDeck asks before it upgrades a library to a newer format,
+  and saves a pre-migration backup first. Versions made for an older library format refuse the upgraded library.
 - **Keep independent copies.** SeqDeck's backups are local, unencrypted and usually on
   the same disk as the library. Automated tests on temporary libraries cover failure and
   rollback paths. They do not establish behaviour under power loss, a full disk or failing
   hardware. Don't make SeqDeck the only copy of sequences you can't replace.
 - **Recovery is narrow.** Recovery Mode replaces files by moving them. Damaged files that
-  can't be read may need recovering by hand, outside SeqDeck. Don't run another copy of
-  SeqDeck while recovering.
+  can't be read may need recovering by hand, outside SeqDeck. Recovery Mode refuses while
+  another program holds SQLite's locks on the library files, but its last check holds only
+  for the moment it runs. Don't run another copy of SeqDeck, or another program that opens
+  the library, while recovering.
 - **Not yet established:** long sessions, very large libraries, power loss and multiple
   displays. Memory use with chromosome-scale sequences has not been measured.
 - **No permanent deletion.** SeqDeck has no command that removes a sequence for good: a
@@ -394,17 +495,59 @@ finished backup files, not the live library, to another disk regularly.
 
 ## Troubleshooting
 
-**"SeqDeck can't tell which library to open."** SeqDeck shows this and quits (exit status
+**"SeqDeck can’t tell which library to open"** SeqDeck shows this and quits (exit status
 78) when it can't be sure which library a copy owns: for example the bare executable from
 a source build, a copy whose bundle identifier was changed, or a launch whose
 `SEQDECK_DATABASE_PATH` points into another copy's library folder. Nothing is created or
 opened. Use the released app, or give the copy a library of its own as the alert explains;
 see the build instructions in the [README](../README.md).
 
+**"This library is already open."** SeqDeck shows this at launch, before any window, when
+another copy of SeqDeck 0.8.0 or later has the same library open. The message names that
+copy's version and process ID when it can read them, and says that this launch didn't
+change the library. Choose **Quit** and use the copy that is running. Look for it in the
+Dock if its windows are hidden or minimized.
+
+**"SeqDeck could not lock this library."** SeqDeck couldn't confirm its lock on the library,
+and the message gives the reason. This happens, for example, on a
+volume that can't lock files, in a folder SeqDeck can't write to, or when something other
+than SeqDeck's own lock file has that name. SeqDeck doesn't open a library it can't lock.
+
+**"Another program is using this library."** SeqDeck checked through SQLite and found the
+library open in another program, possibly an older copy of SeqDeck that ignores the lock
+file, or a database tool. Quit that program and choose **Try Again**, or choose **Quit**.
+If the check finds the library busy before migration starts, it makes no pre-migration
+backup. A backup already saved remains available even if migration or the next open
+fails. The message also explains these two cases:
+
+- SeqDeck saved the backup and upgraded the library, but another program opened the
+  library before SeqDeck could start using it.
+- A restore from Recovery Mode found the library files in use. The message names the
+  folder where SeqDeck kept its recovery files and says whether the backup was installed.
+
+**"Upgrade this library for SeqDeck *version*?"** This version of SeqDeck uses a newer
+library format than your library. Quit every other copy of SeqDeck, then choose
+**Upgrade Library**; or choose **Quit** to leave the library unchanged for an older version.
+See [Updating](#updating).
+
+**"Check this library again."** SeqDeck checked the library, then couldn't confirm that the
+file and format still match, or a link now leads to a different file. SeqDeck didn't open
+it. Choose **Try Again** to check the library from the start, or **Quit**.
+
+**A file named `repository.lock` in the library folder.** This is the library lock; see
+[Where it lives](#where-it-lives). Leave it there.
+
+**A hidden `.seqdeck-recovery-…` folder in the library folder.** A restore from Recovery
+Mode couldn't finish safely and kept its working files there, including any library files
+it had already moved aside. Keep the folder until the library opens normally and you have
+checked your sequences.
+
 **The Repository Recovery screen appears at launch.** Read the reason first. If it says
 the repository was created by a newer SeqDeck, quit and install the newer version; don't
 restore. If the library is damaged or missing, choose **Restore from Backup…** and pick a
-backup.
+backup. An interrupted write can leave a rollback journal (`-journal`) that SeqDeck
+cannot replay at launch. You can quit or restore a backup here; restoring saves the
+original database and journal together in the damaged-library folder inside Backups.
 
 **Files don't open in SeqDeck from Finder.** SeqDeck registers as an alternative app,
 not the default, for `.gb`, `.gbk`, `.genbank`, `.ape`, `.fasta`, `.fa`, `.fas`, `.fna`,

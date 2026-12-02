@@ -1,7 +1,8 @@
 import Foundation
+import SeqDeckCore
 
 /// The library a launch opens and the defaults that go with it. Resolving one opens no file and
-/// creates no file or defaults suite (it only runs `stat`, `lstat` and `realpath`), so a
+/// creates no file or defaults suite, so a
 /// refused launch can exit untouched.
 struct LibraryLocation: Equatable, Sendable {
     /// Where library-wide and appearance preferences live.
@@ -30,6 +31,30 @@ struct LibraryLocation: Equatable, Sendable {
     /// True only when a valid `--smoke-test <dir>` chose this library. Harness behaviour, such
     /// as quitting without prompts or a quit backup, follows this and never the raw arguments.
     private(set) var isSmokeTest = false
+
+    static func markerURL(for database: URL) -> URL {
+        database.deletingPathExtension().appendingPathExtension("initialized")
+    }
+
+    /// Some operations standardize the database path, while SQLite follows links before "..".
+    /// Compare existing files by identity, including a marker linked back to the database.
+    static func markerRefusal(for database: URL) -> LibraryRefusal? {
+        let marker = markerURL(for: database)
+        let collision = LibraryRefusal(reason: "The library and its initialization marker point to the same file. Choose another database filename.")
+        for path in Set([marker.path, marker.standardizedFileURL.path]) {
+            if let id = FileIdentity(path) {
+                if [database, database.standardizedFileURL].contains(where: { FileIdentity($0.path) == id }) { return collision }
+            } else if FileIdentity.exists(path) {
+                // Even a dangling marker could point to the database we are about to create.
+                return .unresolvable(path)
+            }
+        }
+        if database.lastPathComponent == marker.lastPathComponent { return collision }
+        guard UserLibrary.folded(database.lastPathComponent) == UserLibrary.folded(marker.lastPathComponent) else { return nil }
+        // For a new library the files have no inode yet. Ask the containing volume.
+        guard let parent = try? DiskPath.resolve(database.deletingLastPathComponent().path).get() else { return collision }
+        return pathconf(parent.existing, _PC_CASE_SENSITIVE) == 1 ? nil : collision
+    }
 
     /// A library named by path, with suites keyed by that path.
     static func path(_ path: String) -> LibraryLocation {
@@ -65,6 +90,7 @@ struct LibraryLocation: Equatable, Sendable {
             if accountApplicationSupport == nil && environment["CFFIXED_USER_HOME"] != nil {
                 return .failure(LibraryRefusal(reason: "CFFIXED_USER_HOME moves this launch’s home folder, and SeqDeck can’t find the account’s own Application Support folder to keep its libraries apart."))
             }
+            if let refusal = markerRefusal(for: location.databaseURL) { return .failure(refusal) }
             let roots = [applicationSupport] + (accountApplicationSupport.map { [$0] } ?? [])
             return UserLibrary.reached(by: location.databaseURL, roots: roots).flatMap { reached in
                 // Every library the path reaches must be the identifier's own; a harness owns none.
@@ -184,6 +210,16 @@ enum UserLibrary: CaseIterable {
                 guard let target = realpath(entryPath, nil) else { return .failure(.unresolvable(entryPath)) }
                 let resolved = String(cString: target)
                 free(target)
+                if entry == name {
+                    // A linked database also holds a process lock beside its resolved destination.
+                    let lock = LibraryLock.url(for: URL(fileURLWithPath: resolved)).path
+                    if FileIdentity.exists(lock) {
+                        guard let path = realpath(lock, nil) else { return .failure(.unresolvable(lock)) }
+                        defer { free(path) }
+                        reached.formUnion(holding(String(cString: path), missing: []))
+                        if let id = FileIdentity(lock) { reached.formUnion(files.filter { $0.identity == id }.map(\.library)) }
+                    }
+                }
                 reached.formUnion(holding(resolved, missing: []))
                 if let identity = FileIdentity(resolved) { reached.formUnion(files.filter { $0.identity == identity }.map(\.library)) }
             }
@@ -191,8 +227,10 @@ enum UserLibrary: CaseIterable {
         return .success(reached)
     }
 
-    /// A database and the sidecars SQLite opens beside it by name.
-    private static func databaseFiles(_ name: String) -> [String] { ["", "-wal", "-shm", "-journal"].map { name + $0 } }
+    /// A database and the files SQLite and the process lock open beside it by name.
+    private static func databaseFiles(_ name: String) -> [String] {
+        ["", "-wal", "-shm", "-journal"].map { name + $0 } + [LibraryLock.url(for: URL(fileURLWithPath: name)).lastPathComponent]
+    }
 }
 
 /// A file's identity on its volume, the same however a path spells it.

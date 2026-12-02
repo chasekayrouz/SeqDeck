@@ -47,7 +47,7 @@ extension RepositoryTests {
                 return rows
             }()
             #expect(expected["records"]?.isEmpty == false)
-            let repo = try Repository(url: url)
+            let repo = try Repository(url: url, upgrade: .approved(from: 2))
             let after = try SQLite(path: url.path, mode: .readOnly)
             #expect(try pragma(after, "user_version") == 4)
             for (table, order) in contentTables(2) {
@@ -80,7 +80,7 @@ extension RepositoryTests {
         let expected = try textRows(SQLite(path: url.path, mode: .readOnly), "SELECT * FROM records ORDER BY id")
         let schema = try storedSchema(SQLite(path: url.path, mode: .readOnly))
         let blocked = try file("blocked", "file in the way")
-        #expect(throws: (any Error).self) { try Repository(url: url, backupDirectory: blocked) }
+        #expect(throws: (any Error).self) { try Repository(url: url, backupDirectory: blocked, upgrade: .approved(from: 2)) }
         var check = try SQLite(path: url.path, mode: .readOnly)
         #expect(try pragma(check, "user_version") == 2)
         #expect(try textRows(check, "SELECT * FROM records ORDER BY id") == expected)
@@ -88,7 +88,7 @@ extension RepositoryTests {
         let connection = try SQLite(path: url.path, mode: .snapshot)
         let backups = directory.appendingPathComponent("midway-backups")
         #expect(throws: (any Error).self) {
-            try Migrations.apply(connection, current: 2, target: 4, backupDirectory: backups, steps: [
+            try Migrations.apply(connection, current: 2, target: 4, upgrade: .approved(from: 2), backupDirectory: backups, steps: [
                 3: RepositorySchema.migrations[3]!,
                 4: { db in try RepositorySchema.migrateToV4(db, checkpoint: { if $0 == .renamed { throw Injected.failure } }) }
             ])
@@ -100,8 +100,10 @@ extension RepositoryTests {
         let saved = try FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)
         #expect(saved.count == 1)
         #expect(try textRows(SQLite(path: try #require(saved.first).path, mode: .readOnly), "SELECT * FROM records ORDER BY id") == expected)
+        check.close()
+        connection.close()
         // Then the normal open upgrades it.
-        _ = try Repository(url: url)
+        _ = try Repository(url: url, upgrade: .approved(from: 2))
         #expect(try pragma(SQLite(path: url.path, mode: .readOnly), "user_version") == 4)
         // A newer schema held only in the WAL is refused and not reset.
         let newer = directory.appendingPathComponent("newer.sqlite")
@@ -132,7 +134,7 @@ extension RepositoryTests {
             let url = dir.appendingPathComponent("repository.sqlite")
             #expect(try mainFileOnlyUserVersion(url) == (0, 0))
             let expected = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: source + "/expected.json"))) as! [String: [[String: String]]]
-            let repo = try Repository(url: url)
+            let repo = try Repository(url: url, upgrade: .approved(from: 2))
             let after = try SQLite(path: url.path, mode: .readOnly)
             #expect(try pragma(after, "user_version") == 4)
             #expect(try after.query("PRAGMA integrity_check")[0].string("integrity_check") == "ok")

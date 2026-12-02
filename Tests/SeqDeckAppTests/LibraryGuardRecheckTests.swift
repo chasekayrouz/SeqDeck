@@ -254,11 +254,12 @@ import Testing
 
         // A 4 KiB WAL-mode main file can be upgraded when its WAL contains the schema and data.
         let url = location.databaseURL
-        #expect(Repository.fileSize(url) == 4096 && Repository.headerIsWAL(url))
+        #expect(try Repository.fileSize(url) == 4096 && SQLite(path: url.path, mode: .unopened).hasWALHeader())
 
         // Open as the app does (isolated preferences so the test runner's defaults stay untouched).
         let session = LibrarySession(databaseURL: url)
         await session.open()
+        await session.continueOpening(.approved(from: 2))
         #expect(session.recoveryError == nil, "\(session.recoveryError ?? "")")
         let repository = try #require(session.repository)
         let live = try await repository.records(trash: false), trash = try await repository.records(trash: true)

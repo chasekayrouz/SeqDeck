@@ -29,6 +29,7 @@ public struct ComparisonInput: Identifiable, Sendable {
         var inputs = [ComparisonInput]()
         for url in urls {
             try Task.checkCancellation()
+            guard url.isFileURL else { throw SeqDeckError.message("Choose a file on this Mac.") }
             let data = try Data(contentsOf: url)
             guard data.count <= 20_000_000, !data.contains(0), let text = String(data: data, encoding: .utf8) else {
                 throw SeqDeckError.message("\(url.lastPathComponent): expected UTF-8 FASTA/GenBank (maximum 20 MB).")

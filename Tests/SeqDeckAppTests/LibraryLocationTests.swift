@@ -165,6 +165,28 @@ import Testing
     /// A path into a user library's folder opens only with that library's own identifier, and
     /// never as a harness run, however the path is spelled and whichever root it is under.
     /// Folders are temporary fixtures; the real user folders are never named or examined.
+    @Test func bothLockFileLocationsRespectTheLibraryIdentityGuard() throws {
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let daily = applicationSupport.appendingPathComponent("SeqDeck")
+        let target = root.appendingPathComponent("Store")
+        let alias = root.appendingPathComponent("Alias")
+        for folder in [daily, target, alias] { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let database = target.appendingPathComponent("target.sqlite")
+        try Data().write(to: database)
+        let link = alias.appendingPathComponent("repository.sqlite")
+        try files.createSymbolicLink(at: link, withDestinationURL: database)
+        let protected = daily.appendingPathComponent("repository.lock")
+        try Data().write(to: protected)
+        for lock in [alias.appendingPathComponent("repository.lock"), target.appendingPathComponent("target.lock")] {
+            try files.linkItem(at: protected, to: lock)
+            let result = LibraryLocation.resolve(bundleIdentifier: Self.development, environment: [:], arguments: [], override: link,
+                                                 applicationSupport: applicationSupport)
+            guard case .failure = result else { Issue.record("A development launch reached the daily lock through \(lock)"); return }
+            try files.removeItem(at: lock)
+        }
+    }
+
     @Test(arguments: guardIdentifiers)
     func pathsIntoUserLibrariesNeedTheirOwnIdentifier(identifier: String?) throws {
         let files = FileManager.default

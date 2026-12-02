@@ -161,6 +161,7 @@ enum ShareBundle {
     /// validates the frozen copy. Returns that copy (read-only), its manifest and the SHA-256 of
     /// exactly the bytes that were frozen. The selected file is never written.
     static func freeze(_ url: URL, in staging: URL) throws -> (db: SQLite, manifest: Manifest, sha256: String) {
+        guard url.isFileURL else { throw SeqDeckError.message("Choose a file on this Mac.") }
         try checkSize(url)
         let frozenURL = staging.appendingPathComponent("bundle.seqdeck")
         let (_, sha256) = try RepositorySnapshots.checksummed(url) { source in

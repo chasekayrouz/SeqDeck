@@ -8,43 +8,116 @@ enum SQLValue {
 /// Connection is private to Repository's actor. All user values use bound parameters.
 final class SQLite {
     private var db: OpaquePointer?
-    /// `readExisting` opens only an existing file and refuses every change to it, but unlike
-    /// `readOnly` it can create the WAL sidecars that reading a WAL-mode file needs.
-    enum Mode { case repository, snapshot, readOnly, readExisting }
-    init(path: String, mode: Mode = .repository) throws {
-        let flags = mode == .readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | (mode == .readExisting ? 0 : SQLITE_OPEN_CREATE)
-        let code = sqlite3_open_v2(path, &db, flags | SQLITE_OPEN_FULLMUTEX, nil)
+    /// Only repository and snapshot can create a database. The unopened handle has
+    /// no pager activity; the gate has exclusive locking before its first access.
+    enum Mode { case repository, snapshot, readOnly, gate, unopened, session }
+    init(path: String, mode: Mode = .repository, expectedIdentity: FileIdentity? = nil) throws {
+        let access = mode == .readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE
+        let flags = mode == .repository || mode == .snapshot ? access | SQLITE_OPEN_CREATE : access
+        let code = sqlite3_open_v2(path, &db, flags | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_URI, nil)
         guard code == SQLITE_OK else {
             let detail = db.map { String(cString: sqlite3_errmsg($0)) } ?? "Could not open database"
             sqlite3_close(db)
             db = nil
             throw SeqDeckError.message(detail)
         }
-        sqlite3_busy_timeout(db, 5000)
+        // Refuse a replacement before any pragma can read pages or create its sidecars.
+        if let expectedIdentity, try fileIdentity() != expectedIdentity { throw LibraryOpenError.libraryChanged }
+        if mode == .unopened { return }
+        sqlite3_busy_timeout(db, mode == .gate ? 1000 : 5000)
+        if mode == .gate {
+            guard seqdeck_no_checkpoint_on_close(db) == SQLITE_OK else { throw error() }
+            try execute("PRAGMA locking_mode = EXCLUSIVE")
+        }
         try execute("PRAGMA foreign_keys = ON")
         try execute("PRAGMA trusted_schema = OFF")
-        if mode == .readExisting { try execute("PRAGMA query_only = ON") }
-        else if mode != .readOnly {
+        if mode != .readOnly {
             if mode == .repository { try execute("PRAGMA journal_mode = WAL") }
             try execute("PRAGMA synchronous = FULL")
         }
     }
-    deinit { sqlite3_close(db) }
+    deinit { close() }
+    func close() {
+        if let db { sqlite3_close(db); self.db = nil }
+    }
 
-    /// Reads an existing database without changing it. A read-only connection cannot create
-    /// the sidecars of a WAL-mode file whose `-wal` is missing (copied or restored without
-    /// it), so SQLite reports SQLITE_CANTOPEN; only then is the file read through `readExisting`.
-    static func probe(path: String) throws -> SQLite {
-        let connection = try SQLite(path: path, mode: .readOnly)
-        do {
-            _ = try connection.query("SELECT count(*) FROM sqlite_master")
-            return connection
-        } catch where sqlite3_errcode(connection.db) & 0xff == SQLITE_CANTOPEN
-                        && FileManager.default.fileExists(atPath: path) && !FileManager.default.fileExists(atPath: path + "-wal") {
-            return try SQLite(path: path, mode: .readExisting)
+    /// A first read proves exclusion in WAL. In rollback mode a read can hold
+    /// only a shared lock. Take the write lock too; exclusive locking_mode retains
+    /// it after rollback so the same connection can back up, validate and migrate.
+    static func exclusiveGate(at url: URL) throws -> SQLite {
+        let gate = try SQLite(path: url.path, mode: .gate)
+        try gate.execute("BEGIN EXCLUSIVE")
+        try gate.execute("ROLLBACK")
+        return gate
+    }
+
+    private func error() -> Error {
+        if sqlite3_errcode(db) & 0xff == SQLITE_BUSY { return LibraryOpenError.inUse }
+        return SeqDeckError.message("Repository: \(String(cString: sqlite3_errmsg(db)))")
+    }
+
+    struct FileIdentity: Hashable {
+        let device: dev_t
+        let inode: ino_t
+
+        static func entry(at path: String) throws -> Self {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { throw LibraryOpenError.libraryChanged }
+            return Self(device: info.st_dev, inode: info.st_ino)
         }
     }
-    private func error() -> SeqDeckError { .message("Repository: \(String(cString: sqlite3_errmsg(db)))") }
+
+    /// Use SQLite's resolved main filename. HAS_MOVED checks that the VFS still
+    /// holds the inode at that name. stat does not open or close another descriptor.
+    func fileIdentity() throws -> FileIdentity {
+        var info = stat(), moved: Int32 = 0
+        guard let path = sqlite3_db_filename(db, "main"), stat(path, &info) == 0,
+              sqlite3_file_control(db, "main", SQLITE_FCNTL_HAS_MOVED, &moved) == SQLITE_OK, moved == 0 else {
+            throw LibraryOpenError.libraryChanged
+        }
+        return FileIdentity(device: info.st_dev, inode: info.st_ino)
+    }
+
+    func startWALSession() throws {
+        try execute("PRAGMA journal_mode = WAL")
+        // The linked SQLite creates its sidecars on the first read after the switch.
+        _ = try query("SELECT count(*) FROM sqlite_master")
+    }
+
+    func hasWALHeader() throws -> Bool {
+        var wal: Int32 = 0
+        guard seqdeck_wal_header(db, &wal) == SQLITE_OK else { throw error() }
+        return wal != 0
+    }
+
+    /// A checkpointed WAL-mode main file can lack its -wal. An ordinary read of it
+    /// creates sidecars. Read it as immutable ONLY while the main file is exclusively
+    /// locked and both the WAL and rollback journal are absent under that lock.
+    static func standaloneProbe<T>(at url: URL, read: (SQLite) throws -> T) throws -> T? {
+        let owner = try SQLite(path: url.path, mode: .unopened)
+        guard let filename = sqlite3_db_filename(owner.db, "main") else { throw owner.error() }
+        let target = URL(fileURLWithPath: String(cString: filename))
+
+        func standalone() -> Bool {
+            ["-wal", "-journal"].allSatisfy { suffix in
+                var info = stat()
+                return lstat(target.path + suffix, &info) != 0 && errno == ENOENT
+            }
+        }
+        guard standalone() else { return nil }
+        defer { _ = seqdeck_standalone_lock(owner.db, 0) }
+        var rc = seqdeck_standalone_lock(owner.db, 1)
+        for _ in 0..<20 where rc == SQLITE_BUSY {
+            sqlite3_sleep(50)
+            rc = seqdeck_standalone_lock(owner.db, 1)
+        }
+        if rc == SQLITE_BUSY { throw LibraryOpenError.inUse }
+        guard rc == SQLITE_OK else { throw SeqDeckError.message("SQLite could not lock the repository: \(String(cString: sqlite3_errstr(rc))).") }
+        guard standalone() else { return nil }
+        let probe = try SQLite(path: target.absoluteString + "?immutable=1", mode: .readOnly)
+        defer { probe.close() }
+        return try read(probe)
+    }
     func execute(_ sql: String, _ values: [SQLValue] = []) throws {
         _ = try query(sql, values)
     }

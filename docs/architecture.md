@@ -1,6 +1,6 @@
 # Architecture
 
-This is SeqDeck's technical reference: how the application is divided, how the library is stored, validated and recovered, and how each subsystem behaves. Feature coordinates follow the [feature-location decision](adr/0001-feature-location-expressions.md) and the [DNA-edit decision](adr/0002-feature-coordinates-under-dna-edits.md); comparison methods are described in [comparison](comparison.md) and restriction analysis in [restriction](restriction.md). User-facing limits are listed in the [user guide](user-guide.md#limitations).
+This is SeqDeck's technical reference: how the application is divided, how the library is stored, validated and recovered, and how each subsystem behaves. Feature coordinates follow the [feature-location decision](adr/0001-feature-location-expressions.md) and the [DNA-edit decision](adr/0002-feature-coordinates-under-dna-edits.md), and library opening follows the [library-ownership decision](adr/0003-library-ownership-and-upgrade-consent.md); comparison methods are described in [comparison](comparison.md) and restriction analysis in [restriction](restriction.md). User-facing limits are listed in the [user guide](user-guide.md#limitations).
 
 ## Native application and boundaries
 
@@ -8,23 +8,110 @@ SwiftUI provides the window, sidebar, repository table, toolbar, dialogs and ins
 
 The sequence view, the linear and plasmid maps, and the split view that shows a map beside the sequence share each open `DNARecord`, canonical `FeatureLocation.segments`, selected feature/interval and one in-memory restriction analysis keyed by record ID, DNA checksum and topology. `SeqDeckCore` owns the bundled enzyme definitions, site search, map feature plan, cutter count semantics, fragment calculation and gel scale. `SeqDeckApp` owns map drawing, hit testing, panel state and temporary digest workspace. Restriction analysis stores nothing in SQLite. Analysis runs off the main actor after a record opens; redraws and view switches consume the cached result. A successful repository restore discards all analysis snapshots before records reload.
 
-- **SeqDeckCore:** immutable Sendable values, strict FASTA and bounded GenBank parsers, `Repository` actor, schema/migration definitions, recovery validation, lightweight workspace serialization and private SQLite adapter. No UI frameworks.
+- **SeqDeckCore:** immutable Sendable values, strict FASTA and bounded GenBank parsers, `Repository` actor, schema/migration definitions, recovery validation, lightweight workspace serialization and private SQLite adapter. No UI frameworks and no networking.
 - **SeqDeckApp:** main-actor observable state, views, native dialogs and an explicitly observing `Commands` type. Calls async repository methods. SQL/parsing/backup work runs on the repository actor, outside the UI thread; mutations and recovery transfers do not suspend midway.
-- **SQLite:** OS library, bound parameters, checked return codes, finalized statements, foreign keys, WAL, synchronous FULL, five-second busy timeout and trusted schema disabled. No ORM.
+- **SQLite:** OS library, bound parameters, checked return codes, finalized statements, foreign keys, WAL, synchronous FULL, five-second busy timeout (one second for the exclusive check at open) and trusted schema disabled. No ORM.
 
 The repository scene mounts an opening view while its `LibrarySession` opens the selected
 database off the main actor. The session owns one task and shares the resulting
 `Repository` actor with every window, including windows restored from the sidecar.
-`Repository(url:)` validates an existing database through a read-only probe and runs
-migrations through the pre-migration backup gate. A read-only connection cannot create the
-sidecars of a WAL-mode file whose `-wal` is missing (copied or restored without it); only
-then does the probe use a read-write connection that cannot create a database file and
-refuses changes. After switching to WAL it reads once, so the linked SQLite creates the
-sidecars before any repository, including one installed by unopened recovery, is returned.
 
-SeqDeck takes no cross-process lock on a library. Nothing stops a second process from opening
-the same database; SQLite serializes their writes, but the processes do not otherwise
-coordinate. The [user guide](user-guide.md#limitations) lists this and the other user-facing limits.
+### Opening a library
+
+Two guards with different lifetimes protect a library: a lock file held for the life of
+the process, and SQLite exclusivity held only while an existing library is checked and,
+with approval, upgraded. The reasons are in the
+[library-ownership decision](adr/0003-library-ownership-and-upgrade-consent.md). An open
+runs in this order:
+
+1. **Lock file.** After choosing the library (below) and before SwiftUI creates the app,
+   `SeqDeckLauncher` calls `LibraryLock.acquire`. The lock file is named after the
+   database with `.lock` in place of its extension (`repository.lock`). It lies beside the
+   database and, for a database path that is a symbolic link, also beside the file the
+   link leads to. Each is opened with `O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC`, an
+   exclusive `flock` that never waits. It must be a regular file with one link that is
+   empty or contains exactly one complete process ID and version record. The
+   launch writes `SeqDeck <process ID> <version>` into it and keeps the descriptor open
+   until the process exits, also in Recovery Mode; the kernel then releases the lock, even
+   after a crash. A held lock is refused with "This library is already open.", any other
+   failure (a volume that can't lock, an unrecognized file, a database whose own name ends
+   in `.lock`) with "SeqDeck could not lock this library."; both exit with status 78 before
+   a session exists. The file is never deleted, because a new file at the same name would
+   be a separate lock. Its text is diagnostic only. Opens, retries, upgrades and recovery
+   recheck the lock files and the resolved path, device and inode of the existing database.
+   A link that now leads to a different database shows "Check this library again."
+2. **Inspection.** `Repository(url:upgrade:)` first refuses the missing-database evidence
+   described under unopened recovery. For an existing database with neither `-wal` nor
+   `-journal`, `SQLite.standaloneProbe` takes SQLite's own shared and then exclusive lock
+   on the main file through its VFS, on a handle that has read nothing (retrying up to 20
+   times, 50 ms apart; still busy is `LibraryOpenError.inUse`). Holding that lock, it
+   confirms that both sidecars are still absent and reads the format through an
+   `immutable=1` read-only connection, which creates no sidecar. A format that needs an
+   upgrade without a matching approval stops there with `upgradeRequired(from:to:)`. With a
+   `-journal` but no `-wal`, the format is read through a plain read-only connection, which
+   cannot replay a hot journal just to ask for approval. A library with a `-wal` goes
+   straight to the next step.
+3. **Exclusive check.** `SQLite.exclusiveGate` opens a read-write connection with
+   `locking_mode = EXCLUSIVE`, a one-second busy timeout and
+   `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`, then runs `BEGIN EXCLUSIVE` and `ROLLBACK`. Success
+   means that no other connection holds a conflicting SQLite lock at that moment. In
+   WAL mode an open connection that has read keeps such a lock, so even an idle reader is
+   found; in rollback mode an idle connection holds none. In WAL mode the exclusive
+   connection keeps its WAL index in its own memory instead of `-shm`, and it does not
+   checkpoint when it closes, so declining an upgrade leaves even a WAL left by a crash as
+   it was. In rollback mode exclusive locking mode keeps the write lock after the rollback.
+   `SQLITE_BUSY` becomes `inUse`.
+4. **Consent and upgrade.** On the gate the format is read again and must match the
+   approval exactly: a current library takes `.refuse`, an older one
+   `LibraryUpgrade.approved(from:)` with its own format. A mismatch either asks again for
+   the format now present or, when no upgrade is needed any more, ends as `libraryChanged`.
+   The gate records the file's identity (device and inode of SQLite's resolved main file,
+   with `SQLITE_FCNTL_HAS_MOVED` confirming the name still leads to it) and runs
+   `Migrations.apply` on the same connection, so the pre-migration backup and the upgrade
+   happen under exclusivity. Then the gate closes. Once saved, the backup remains even if
+   migration or the next open fails. Versions made for an older library format refuse an
+   upgraded library.
+5. **Session and identity check.** The session connection opens with the recorded identity
+   and refuses (`libraryChanged`) if the path now names another file, before any pragma
+   reads a page. In one read snapshot it requires the current format and validates all
+   history and projections (`RepositorySnapshots.validate`) on this connection, then
+   switches to WAL and reads once so the linked SQLite creates the sidecars. Busy after an
+   upgrade becomes `inUseAfterUpgrade`, whose message says the backup and upgrade are done.
+
+A new library (no database and no evidence of an earlier one) is created by a read-write
+connection that refuses to continue if another program stamped a `user_version` or
+`application_id` into the file between the check and the open. It is initialized through
+`Migrations.apply` from schema 0, which needs no approval, and switched to WAL.
+
+**After a failed open.** Before `LibrarySession` shows Recovery Mode, it calls
+`Repository.requireUnopenedFilesIdle`. With `fcntl(F_GETLK)` it asks the kernel whether
+another process holds SQLite's lock bytes on the database (pending, reserved and shared:
+512 bytes from `0x40000000`) or the WAL-index lock bytes of `-shm` (bytes 120 to 128),
+without taking any lock. If one does, the app shows the in-use screen instead of Recovery
+Mode. This runs only once all of the session's own SQLite handles are closed: POSIX locks
+belong to the process, and closing any descriptor on the same file would release them.
+
+**States and approval.** `LibrarySession.OpenState` adds `awaitingUpgrade(from:to:)`,
+`inUse` and `libraryChanged` to loading, ready and failed. `ContentView` shows each as a
+startup decision with **Quit** (also Esc) and one action: **Upgrade Library** or
+**Try Again**. `continueOpening(_:)` accepts an approval only when its `from` equals the
+format on screen, and Try Again only from the in-use and changed states, so a delayed
+press cannot approve a different decision. `Repository(url:)` defaults to `.refuse`; the
+upgrade button is the only source of an approval for a live library, and the startup
+acceptance driver presses that button. Quitting at the prompt runs no quit backup and
+writes nothing to the library. Restore, unopened recovery, backup verification and
+selective restore upgrade only private copies (`RepositorySnapshots.upgradePrivateCopy`)
+and never ask.
+
+**Limits.** Versions before 0.8.0 ignore the lock file. An older copy started during an
+upgrade, or an older copy of the same library format started after a new copy, is not
+stopped. A program that has opened the file but holds no SQLite lock passes the exclusive
+check. Hard-linked database files, a replaced or deleted lock file and network volumes are
+outside what the lock protects. Recovery's final lock check is a point-in-time check.
+Tests of these guards used local volumes and did not run an older app alongside 0.8.0. The
+[user guide](user-guide.md#limitations) lists the user-facing limits.
+
+### Choosing the library
 
 The library is chosen before SwiftUI creates the app. `SeqDeckLauncher` passes the bundle
 identifier, environment and arguments to the pure `LibraryLocation.resolve`. A harness's
@@ -39,7 +126,10 @@ Otherwise the exact identifier
 and an identifier ending in `.development` opens `Application Support/SeqDeck Development/`
 with private suites. Any other identifier, or none, is refused: an alert names the reason
 and the process exits with status 78 before a session, library file, sidecar, Backups
-folder or library defaults suite exists. Sessions created in code take an explicit path.
+folder or library defaults suite exists. A database and initialization marker that identify
+the same file, or a marker link whose destination cannot be checked, are refused before
+launch. For a new database the marker check uses the volume’s case sensitivity.
+Sessions created in code take an explicit path.
 Every chosen (explicit, `--smoke-test` or `SEQDECK_DATABASE_PATH`) or default path is then
 checked against both user libraries' folders under the launch's Application Support folder
 and the account's real one from `getpwuid`, which `CFFIXED_USER_HOME` does not move (a
@@ -48,11 +138,12 @@ to the identifier, and a `--smoke-test` may reach none. The check runs only `sta
 and `realpath`. An existing library folder matches by device and inode, whatever the
 spelling (case, Unicode form, symbolic links, the `/System/Volumes/Data` firmlink); one not
 yet created matches by its case- and normalization-folded name under its root. Checked are
-every ancestor of the folder that will hold the database, sidecars and Backups, and of where
-an existing database, sidecar or Backups entry leads, including a hard link to a library's
-database. `..` follows symbolic links rather than folding lexically, the lexically folded
-spelling is checked as well, and a link that leads nowhere or a `.`/`..` below a missing
-folder is refused.
+every ancestor of the folder that will hold the database, sidecars, lock file and Backups,
+and of where an existing database, sidecar, lock file or Backups entry leads, including a
+hard link to a library's database or lock file. For a database that is a symbolic link,
+the lock file beside the file it leads to is checked as well. `..` follows symbolic links
+rather than folding lexically, the lexically folded spelling is checked as well, and a link
+that leads nowhere or a `.`/`..` below a missing folder is refused.
 
 `scripts/build-app.sh` builds `dist/SeqDeck-Development.app` unless its optional argument
 names another destination. Every bundle it builds gets the identifier
@@ -61,10 +152,37 @@ identifier `com.chasekayrouz.seqdeck`. The script refuses to replace a running b
 Automated workflows pass an explicit temporary library.
 
 Each window mounts its normal workspace once its saved tabs and catalog have loaded.
-Open failure leads to Recovery Mode. Finder and Dock open requests wait for a ready
-window, including across explicit recovery, then enter the import review flow.
+Open failure leads to Recovery Mode, unless another process holds the library's SQLite
+locks (see above). Finder and Dock open requests wait for a ready window, including across
+explicit recovery, then enter the import review flow.
 Quit during startup waits for the open to finish and honors the library’s backup-on-quit
-preference. Workspace loading and queued Finder imports resume if the user cancels quitting.
+preference; at the upgrade prompt no library is open, so quitting makes no backup.
+Workspace loading and queued Finder imports resume if the user cancels quitting.
+
+### Update check
+
+`SeqDeckApp/UpdateNotice.swift` holds SeqDeck's only network code; `SeqDeckCore` has none.
+`UpdateEligibility` allows automatic checks only for the exact identifier
+`com.chasekayrouz.seqdeck` with standard preferences (no `SEQDECK_DATABASE_PATH` or
+`--smoke-test`) whose own signature meets a Developer ID requirement for the publisher's
+team, checked by `SecCodeCheckValidity` without network access. Other copies keep no check
+history and check only from **Check for Updates…**. This command is available when the
+active library workspace can display the answer and the first-run note is out of the way.
+Automatic checks start only once a
+repository workspace appears (never at the upgrade prompt, on the in-use screen or in
+Recovery Mode) and the one-time note has been acknowledged; then at most once per 24 hours
+from the last attempt, with no retry. `AppcastFetcher` requests the feed with an ephemeral
+`URLSession` configured without cookies, cache or credential storage and with 10-second
+timeouts. The initial GET and each redirected GET use the same app-supplied headers. Redirects
+must use HTTPS and name either `github.com` or `release-assets.githubusercontent.com`.
+The feed size limit is 32 KiB.
+`UpdateRelease.parse` accepts UTF-8 RSS 2.0 without a DTD and with exactly one item: the
+build, version and minimum macOS in the Sparkle appcast elements (`version`,
+`shortVersionString`, `minimumSystemVersion`), SeqDeck's own `libraryFormat`, and a `link`
+that must equal the release page of that version. No feed field supplies a URL:
+**Download…** opens the release page built from the version. A release is offered when its
+build exceeds the running build and this Mac meets its minimum macOS. SeqDeck downloads
+nothing but the feed, installs nothing, and does not include Sparkle.
 
 ## Released schemas and current schema v4
 
@@ -139,13 +257,13 @@ is assigned or propagated.
 
 For a supported older candidate, migrate this private snapshot through the same backup gate, validate the current schema, and close it as a standalone file. The selected backup is never migrated in place. Both normal and unopened recovery follow this path; unsupported future schemas are rejected. Then create a safety snapshot of the current repository and transfer frozen contents into the existing live SQLite connection. No filesystem replacement of an open database or manual WAL deletion occurs. A failed transfer is rolled back by SQLite and the safety snapshot remains available. The UI invalidates in-flight tab loads, clears prior sequence snapshots and reloads valid tab IDs after successful recovery.
 
-**Unopened recovery:** startup validates existing repositories and shows the error, restore picker and Quit if open fails. A missing file enters Recovery Mode when an initialization marker, workspace sidecar, Backups directory or leftover `-wal`/`-shm` file identifies an existing library. `Repository(url:)` itself never creates a database beside a leftover `-wal` or `-shm`, or opens a zero-length database file beside one, since SQLite would then delete the WAL and its uncheckpointed changes. It refuses a database path that is a symbolic link whose destination it can't find, since SQLite could create that destination and use its folder's sidecars. It also refuses an unversioned file whose header is in WAL mode: SeqDeck switches a new library to WAL only after creating its schema, so such a file is an older library whose content lived in a `-wal` that is now missing, and initializing it would reset that library. A genuinely new library initializes the current schema. Emergency restore runs off the main actor and uses the same candidate snapshot and full validator. It copies and byte-verifies the closed damaged database plus existing WAL/SHM sidecars to a unique `Backups/SeqDeck-damaged-…/` directory before moving them aside. When the database path itself is a symbolic link, SQLite used the file it finally leads to and the sidecars beside that file, so the evidence directory has two parts: `destination/` is the independent byte evidence, regular-file copies of that database and its existing `-wal`/`-shm` under their own names, read through any links; `link/` keeps a copy of the database link itself with its destination text (an absolute one still points at the original destination) and regular-file copies of any `-wal`/`-shm` beside the link, which are moved aside with it. A database link that does not reach a regular file within 32 links, or that the system's own resolution, which SQLite uses, does not reach as the same file (folder links count toward the same limit), is refused before any evidence directory is created or anything is moved, as is a database path whose own entry cannot be checked, and every copied file must resolve to a regular file before it is opened. It moves the validated standalone snapshot into place and reopens it; ordinary move/open errors attempt rollback to the held originals. A failed or unreadable evidence copy stops before replacement. For a linked library the snapshot is installed at the requested path, replacing the link with a regular file, and the destination's files are left where they are. This path requires exclusive app access and does not claim atomicity across all file moves or power loss.
+**Unopened recovery:** startup validates existing repositories and shows the error, restore picker and Quit if open fails. A missing file enters Recovery Mode when an initialization marker, workspace sidecar, Backups directory or leftover `-wal`, `-shm` or `-journal` file identifies an existing library. `Repository(url:)` itself never creates a database beside a leftover `-wal`, `-shm` or `-journal`, or opens a zero-length database file beside one, since SQLite would then delete the WAL and its uncheckpointed changes. It refuses a database path that is a symbolic link whose destination it can't find, since SQLite could create that destination and use its folder's sidecars. It also refuses an unversioned file whose header is in WAL mode: SeqDeck switches a new library to WAL only after creating its schema, so such a file is an older library whose content lived in a `-wal` that is now missing, and initializing it would reset that library. A genuinely new library initializes the current schema. Emergency restore runs off the main actor and uses the same candidate snapshot and full validator. It copies and byte-verifies the closed damaged database plus existing WAL, SHM and rollback-journal sidecars to a unique `Backups/SeqDeck-damaged-…/` directory before moving them aside. When the database path itself is a symbolic link, SQLite used the file it finally leads to and the sidecars beside that file, so the evidence directory has two parts: `destination/` is the independent byte evidence, regular-file copies of that database and its existing `-wal`, `-shm` and `-journal` under their own names, read through any links; `link/` keeps a copy of the database link itself with its destination text (an absolute one still points at the original destination) and regular-file copies of any `-wal`, `-shm` and `-journal` beside the link, which are moved aside with it. A database link that does not reach a regular file within 32 links, or that the system's own resolution, which SQLite uses, does not reach as the same file (folder links count toward the same limit), is refused before any evidence directory is created or anything is moved, as is a database path whose own entry cannot be checked, and every copied file must resolve to a regular file before it is opened. It moves the validated standalone snapshot into place and reopens it; ordinary move/open errors attempt rollback to the held originals. A failed or unreadable evidence copy stops before replacement. For a linked library the snapshot is installed at the requested path, replacing the link with a regular file, and the destination's files are left where they are. Before it creates its `.seqdeck-recovery-…` staging folder, and again immediately before the first move, recovery asks the kernel with `fcntl(F_GETLK)` whether another process holds SQLite's lock bytes on the database or its `-shm`, and refuses (`inUse`) if one does. After the restored library opens, the staging folder holding the moved originals is deleted only once those files are shown to be idle; the check compares file identities first, so it never opens and closes a descriptor on the live files and drops the session's own locks. Rollback checks the installed snapshot’s device and inode before moving its files. If the snapshot has been replaced, the files now at the active path stay there. When these checks fail or rollback finds files in use (`recoveryInUse`), SeqDeck keeps the staging folder and reports its path. These are point-in-time checks, and the path does not claim atomicity across all file moves or power loss.
 
 Manual/candidate snapshots get full validation. Safety and pre-migration snapshots require SQLite integrity and preserve contents as they stand; they intentionally do not require valid biological checksums, so a valid backup can repair logical checksum damage while retaining the damaged evidence. If damaged active files cannot be copied/read for emergency preservation, restore stops without replacing them.
 
-`Migrations.apply` is the only production migration entry point. It checks that all steps exist, creates a recoverable pre-upgrade snapshot for every existing schema, and only then runs migration steps/version bumps in a transaction. Backup failure blocks migration; failed DDL rolls back and leaves the pre-upgrade copy. An empty new database can initialize the current schema without a backup; nonempty unversioned databases are rejected. Schema v2 adds metadata/features without changing v1 tables or existing records. The gate validates the existing schema after preserving its snapshot, then validates the upgraded schema, including all history and projections, inside the migration transaction before commit. Tests materialize `Fixtures/released-v1.sql` (frozen released DDL plus synthetic data) and exercise startup/restore, injected post-migration validation failure and blocked backup creation; frozen synthetic `Fixtures/released-v2.sql` and `Fixtures/released-v3.sql` cover the later upgrades. The original v1 DDL remains unchanged, and each released schema has its own validator branch.
+`Migrations.apply` is the only production migration entry point. It refuses an existing schema unless the caller passes an approval for exactly that schema (`upgradeRequired`); for a live library the approval comes only from the upgrade prompt, and the private-copy upgrade used by whole and selective restore, recovery and verification approves its own copy. It checks that all steps exist, creates a recoverable pre-upgrade snapshot for every existing schema, and only then runs migration steps/version bumps in a transaction. Backup failure blocks migration; failed DDL rolls back and leaves the pre-upgrade copy. An empty new database can initialize the current schema without a backup; nonempty unversioned databases are rejected. Schema v2 adds metadata/features without changing v1 tables or existing records. The gate validates the existing schema after preserving its snapshot, then validates the upgraded schema, including all history and projections, inside the migration transaction before commit. Tests materialize `Fixtures/released-v1.sql` (frozen released DDL plus synthetic data) and exercise startup/restore, injected post-migration validation failure and blocked backup creation; frozen synthetic `Fixtures/released-v2.sql` and `Fixtures/released-v3.sql` cover the later upgrades. The original v1 DDL remains unchanged, and each released schema has its own validator branch.
 
-**Limits:** no power-loss, disk-exhaustion or failing-hardware guarantee beyond SQLite's documented behavior and the specific tested failures. The tests include a page-limit failure during a transfer and writer-lock rejection; they do not inject OS crashes. Backup publication does not separately fsync the parent directory. Backups are unencrypted; automatic safety copies share the same disk and have no rotation. There is no scheduled backup, multi-process recovery coordination or offline repair wizard. Never copy an actively changing database file as a backup. Retain independent copies on another destination for disk-loss recovery.
+**Limits:** no power-loss, disk-exhaustion or failing-hardware guarantee beyond SQLite's documented behavior and the specific tested failures. The tests include a page-limit failure during a transfer and writer-lock rejection; they do not inject OS crashes. Backup publication does not separately fsync the parent directory. Backups are unencrypted; automatic safety copies share the same disk and have no rotation. There is no scheduled backup or offline repair wizard, and other processes are detected only through the lock checks described above, not coordinated with. Never copy an actively changing database file as a backup. Retain independent copies on another destination for disk-loss recovery.
 
 ## Workspace and immutable tabs
 

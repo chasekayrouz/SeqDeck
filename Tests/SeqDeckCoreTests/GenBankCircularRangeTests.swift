@@ -37,6 +37,7 @@ extension RepositoryTests {
         #expect(try await repo.originalSource(recordID: id).bytes == bytes)
         let backup = try await repo.backup()
         _ = try await repo.restore(from: backup)
+        await repo.closeForRelaunch()
         let reopened = try Repository(url: databaseURL)
         #expect(try await reopened.record(id: id).features == record.features)
         #expect(try await reopened.originalSource(recordID: id).bytes == bytes)

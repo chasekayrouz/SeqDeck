@@ -30,7 +30,44 @@ import SeqDeckCore
             try accessibility.run()
             await Task.detached { accessibility.waitUntilExit() }.value
             let expected = WorkspaceList.load(from: output.appendingPathComponent("Expected-Workspace.json"))
-            if mode == "quit" || mode == "opening" {
+            if mode == "busy" {
+                try await driver.until("In-use screen is resting with recovery unavailable") {
+                    driver.hasText("Another program is using this library.", in: window) && model.recoveryError == nil && windows.library.openTask == nil
+                }
+                try driver.capture("00-Library-In-Use")
+                try await driver.until("Second library window is visible") {
+                    windows.library.workspaces.contains { $0 !== model && $0.nativeWindow?.isVisible == true }
+                }
+                windows.library.workspaces.first { $0 !== model }?.nativeWindow?.performClose(nil)
+                try await driver.until("Primary window stays open") {
+                    windows.library.workspaces.count == 1 && window.isVisible
+                }
+                try Data().write(to: output.appendingPathComponent("in-use-shown"))
+                try await driver.until("External SQLite reader closed") {
+                    FileManager.default.fileExists(atPath: output.appendingPathComponent("holder-closed").path)
+                }
+                try driver.press("Try Again", in: window)
+                try await driver.until("Retry reaches the upgrade confirmation") {
+                    driver.hasText("Upgrade Library", in: window) && windows.library.openTask == nil
+                }
+                try driver.finish("PASS: Closing the last window at the upgrade confirmation requests Quit")
+                window.performClose(nil)
+                return // The script verifies process exit and the library bytes.
+            } else if ["quit", "opening", "decline"].contains(mode) {
+                try await driver.until("Upgrade confirmation is resting with no open task") {
+                    driver.hasText("Upgrade Library", in: window) && windows.library.openTask == nil
+                }
+                try requireUpdateMenu(enabled: false, driver: driver)
+                try driver.capture("00-Upgrade-Confirmation")
+                if mode == "decline" {
+                    try await driver.focus(window)
+                    try driver.finish("PASS: Command-Q at the upgrade confirmation")
+                    driver.post(12, flags: .maskCommand)
+                    return // The script checks the exit and the original bytes.
+                }
+                try driver.press("Upgrade Library", in: window)
+                try await driver.until("Approved open starts") { windows.library.openTask != nil }
+
                 try driver.require(windows.library.openTask != nil && model.repository == nil, "A real v3 open is in flight with no repository handle")
                 try await driver.until("Opening view painted while v3 migration runs") {
                     driver.hasText("Opening SeqDeck Library", in: window) && windows.library.openTask != nil
@@ -71,6 +108,8 @@ import SeqDeckCore
             } else if mode == "reopen" {
                 try await requireWorkspace(windows, expected: expected, driver: driver, imported: false)
                 try driver.require(try await model.repository?.integrityCheck() == "ok", "Migrated library opens after deferred quit and passes SQLite integrity")
+                try await driver.focus(window)
+                try requireUpdateMenu(enabled: true, driver: driver)
                 try driver.capture("01-Reopened-After-Deferred-Quit")
                 let backups = try Repository.backups(in: model.backupDirectory)
                 guard let quitBackup = backups.first(where: { $0.reason == "backup" }),
@@ -98,6 +137,13 @@ import SeqDeckCore
             try? driver.finish("FAIL: \(error.localizedDescription)")
             exit(EXIT_FAILURE)
         }
+    }
+
+    private static func requireUpdateMenu(enabled: Bool, driver: Phase4Driver) throws {
+        let menu = NSApp.mainMenu?.items.first?.submenu
+        if let menu { menu.delegate?.menuNeedsUpdate?(menu); menu.update() }
+        try driver.require(menu?.item(withTitle: "Check for Updates…")?.isEnabled == enabled,
+                           "Check for Updates follows the active library workspace")
     }
 
     private static func deliverFile(_ url: URL, using driver: Phase4Driver,

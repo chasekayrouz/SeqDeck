@@ -86,10 +86,12 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
+    @EnvironmentObject private var updates: UpdateNotice
     @ObservedObject var model: AppModel
     var body: some View {
         Form {
             Picker("Appearance", selection: $model.appearance) { ForEach(AppAppearance.allCases) { Text($0.rawValue).tag($0) } }
+            Toggle("Check for updates automatically", isOn: $updates.automatic).disabled(!updates.eligible)
             LabeledContent("Enzymes") { Text("Each tab starts with the unique 6+ cutters selected. Use Sets in the Digests panel to switch.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             LabeledContent("Library") { Text(model.libraryDirectory.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
             BackupPreferenceRows(model: model)

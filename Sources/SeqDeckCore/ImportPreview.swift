@@ -104,7 +104,8 @@ struct ParsedImportFile: Sendable {
     /// SnapGene is recognized by its cookie before the text checks; a binary `.dna` file without
     /// one is reported as an invalid SnapGene file. Errors carry the filename.
     static func read(_ url: URL) throws -> ParsedImportFile {
-        try parse(Data(contentsOf: url), filename: url.lastPathComponent)
+        guard url.isFileURL else { throw SeqDeckError.message("Choose a file on this Mac.") }
+        return try parse(Data(contentsOf: url), filename: url.lastPathComponent)
     }
 
     static func parse(_ data: Data, filename: String) throws -> ParsedImportFile {

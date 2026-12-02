@@ -26,13 +26,16 @@ extension RepositoryTests {
         let safety = try SQLite(path: safetyURL.path, mode: .readOnly)
         #expect(try safety.query("SELECT count(*) AS n FROM records").first?.int("n") == 4)
         #expect(try safety.query("SELECT name FROM records WHERE id = ?", [.text(ids[0])]).first?.string("name") == "changed")
+        raw.close()
+        await repo.closeForRelaunch()
         let reopened = try Repository(url: databaseURL)
+        let reader = try SQLite(path: databaseURL.path, mode: .readOnly)
         let after = try await reopened.record(id: ids[0])
         #expect(after.summary == before.summary)
         #expect(after.bases == before.bases && after.sha256 == before.sha256 && after.originalHeader == before.originalHeader)
         #expect(try await reopened.records(trash: true).map(\.id) == [ids[1]])
         #expect(try await reopened.folders().map(\.id) == [folder])
-        let originalBytes = try raw.query("SELECT original_bytes FROM imports")[0]["original_bytes"]
+        let originalBytes = try reader.query("SELECT original_bytes FROM imports")[0]["original_bytes"]
         if case .blob(let data) = originalBytes { #expect(data == (try Data(contentsOf: source))) }
         else { Issue.record("Missing original bytes") }
         #expect(try await reopened.integrityCheck() == "ok")
@@ -162,7 +165,7 @@ extension RepositoryTests {
         let backups = directory.appendingPathComponent("migration-backups")
         enum Failure: Error { case injected }
         #expect(throws: (any Error).self) {
-            try Migrations.apply(db, current: 1, target: 2, backupDirectory: backups, steps: [2: { connection in
+            try Migrations.apply(db, current: 1, target: 2, upgrade: .approved(from: 1), backupDirectory: backups, steps: [2: { connection in
                 let snapshots = try FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)
                 #expect(snapshots.count == 1)
                 try connection.execute("CREATE TABLE temporary_migration (id TEXT)")
@@ -174,7 +177,7 @@ extension RepositoryTests {
         let saved = try FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)[0]
         let copy = try SQLite(path: saved.path, mode: .readOnly)
         try RepositorySnapshots.validate(copy)
-        try Migrations.apply(db, current: 1, target: 2, backupDirectory: backups, steps: [2: { connection in
+        try Migrations.apply(db, current: 1, target: 2, upgrade: .approved(from: 1), backupDirectory: backups, steps: [2: { connection in
             try RepositorySchema.migrateToV2(connection)
         }])
         #expect(try db.query("PRAGMA user_version").first?.int("user_version") == 2)
@@ -188,7 +191,7 @@ extension RepositoryTests {
         let blocked = try file("not-a-directory", "blocked")
         var ran = false
         #expect(throws: (any Error).self) {
-            try Migrations.apply(db, current: 1, target: 2, backupDirectory: blocked, steps: [2: { _ in ran = true }])
+            try Migrations.apply(db, current: 1, target: 2, upgrade: .approved(from: 1), backupDirectory: blocked, steps: [2: { _ in ran = true }])
         }
         #expect(!ran)
         #expect(try db.query("PRAGMA user_version").first?.int("user_version") == 1)

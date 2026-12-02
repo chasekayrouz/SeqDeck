@@ -20,7 +20,7 @@ in `SeqDeck.app/Contents/Resources`.
 | Calculations adapted from Biopython 1.85 | Biopython License Agreement | `docs/biopython-license.rst` | Yes, compiled in |
 | DNA ladder specifications | Factual product data; see below | None | Yes |
 | GenBank records and fragments from NCBI | No NCBI restriction; see below | None | No, tests only |
-| Two cara/plasmid sample files | MIT | `Fixtures/PublicGenBank/cara-LICENSE` | No, tests only |
+| Two cara/plasmid sample files | MIT | `Fixtures/PublicGenBank/cara-LICENSE` | No, tests and README showcase |
 | Two UniProtKB protein sequences | CC BY 4.0 | None; see below | No, tests only |
 
 The app carries the full license texts of SeqDeck, edlib, KSW2 and the Biopython License
@@ -136,8 +136,9 @@ syntax from their published specifications. No third-party code or files are use
 
 ## Test data in the source repository
 
-The items in this section are used only by SeqDeck's tests. They are in the source
-repository and are not part of the app you download. `Fixtures/README.md` describes the fixtures.
+SeqDeck uses these records in its tests. The README showcase also displays the
+`pT2-BN-SVPuro-CAG-EGFP` sample from cara/plasmid. The records ship in the source
+repository. `Fixtures/README.md` describes the fixtures.
 
 ### GenBank records from NCBI
 
@@ -187,3 +188,9 @@ SeqDeck uses these parts of macOS and does not include copies of them: SQLite (t
 `libsqlite3`), the Swift runtime and standard library, and Apple's frameworks, including
 AppKit, SwiftUI, Foundation and CryptoKit. Interface symbols and fonts also come from
 macOS. The app icon is drawn at build time by `scripts/make-icon.swift`.
+
+## README showcase artwork
+
+The footer uses the [GitHub mark from Octicons](https://github.com/primer/octicons/blob/v9.6.0/icons/mark-github.svg)
+(© 2020 GitHub, Inc., [MIT license](https://github.com/primer/octicons/blob/v9.6.0/LICENSE)).
+The Invertocat is a trademark of GitHub, Inc.

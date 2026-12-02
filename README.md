@@ -1,5 +1,9 @@
 # SeqDeck
 
+[![SeqDeck in light mode with a circular plasmid map, a translated sequence, a virtual gel, a read alignment and a linear feature map.](docs/images/SeqDeck-showcase.png)](https://github.com/chasekayrouz/SeqDeck)
+
+*The screenshots show SeqDeck 0.7.1 with the [pT2-BN-SVPuro-CAG-EGFP sample from cara/plasmid](Fixtures/PublicGenBank/README.md). The comparison uses synthetic sequencing reads.*
+
 SeqDeck is a native macOS app for keeping, viewing and editing DNA sequences on your own
 Mac. Your sequences live in a local library. There is no account and no server, and the app
 contains no networking code.
@@ -179,6 +183,8 @@ if it can't tell where the path leads.
 In the app, the Help menu has Keyboard Shortcuts and SeqDeck Conventions.
 
 ## Feedback and contributions
+
+OpenAI Codex and Anthropic Claude contributed to the project documentation and the showcase above.
 
 - Problems and suggestions are welcome as
   [GitHub issues](https://github.com/chasekayrouz/SeqDeck/issues).
